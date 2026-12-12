@@ -113,7 +113,9 @@ const languageData = {
       go: "Go",
       vs: "vs",
       solo: "Solo",
-      confirmedLetters: "Confirmed Letters"
+      confirmedLetters: "Confirmed Letters",
+      alphabetHint: "Alphabet (Click: exclude, Long press: include)",
+      enterGameCode: "Enter Game Code"
     },
     config: {
       alphabet: "ABCDEFGHIJKLMNOPQRSTUVWXYZ",
@@ -364,7 +366,9 @@ const languageData = {
       go: "Los",
       vs: "vs",
       solo: "Solo",
-      confirmedLetters: "Bestätigte Buchstaben"
+      confirmedLetters: "Bestätigte Buchstaben",
+      alphabetHint: "Alphabet (Klick: ausschließen, Lang drücken: merken)",
+      enterGameCode: "Spielcode eingeben"
     },
     config: {
       alphabet: "ABCDEFGHIJKLMNOPQRSTUVWXYZÄÖÜ",
@@ -476,10 +480,10 @@ const languageData = {
       enterGuess: "Entrer le mot",
       typeGuessHere: "Tapez votre mot ici",
       yourTurn: "À vous !",
-      guesses: " essais",
+      guesses: "essais",
       giveUp: "Abandonner",
       guessedIn: "Trouvé en",
-      tries: " essais !",
+      tries: "essais !",
       theWordWas: "Le mot était",
       shareResult: "Partager",
       share: "Partager",
@@ -538,7 +542,9 @@ const languageData = {
       go: "Go",
       vs: "vs",
       solo: "Solo",
-      confirmedLetters: "Lettres confirmées"
+      confirmedLetters: "Lettres confirmées",
+      alphabetHint: "Alphabet (Clic : exclure, Appui long : confirmer)",
+      enterGameCode: "Entrer le code"
     },
     config: {
       alphabet: "ABCDEFGHIJKLMNOPQRSTUVWXYZ",

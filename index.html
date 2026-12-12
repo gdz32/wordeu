@@ -22,52 +22,93 @@
     <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@700&display=swap" rel="stylesheet">
     <style>
         .logo-font { font-family: 'Playfair Display', serif; }
+        /* Logo: every dimension derives from --box (one letter tile's width).
+           --units is set inline by renderLogo(): the logo's total width in tiles
+           (circle + letters + gaps), so the logo can be sized to the space it has
+           whatever the language's word length. */
         .logo-container {
+            --box: 32px;
+            --units: 8.8;
             display: inline-flex;
             align-items: center;
-            gap: 3px;
+            flex-shrink: 0;
+            gap: calc(var(--box) * 0.1);
         }
         .logo-circle {
-            width: 36px;
-            height: 36px;
+            width: calc(var(--box) * 1.1);
+            height: calc(var(--box) * 1.1);
             background: #8b5cf6;
             border-radius: 50%;
             display: inline-flex;
             align-items: center;
             justify-content: center;
-            font-size: 22px;
+            font-size: calc(var(--box) * 0.68);
             font-weight: 800;
             color: white;
         }
         .logo-box {
-            width: 32px;
-            height: 38px;
-            border-radius: 6px;
+            width: var(--box);
+            height: calc(var(--box) * 1.18);
+            border-radius: calc(var(--box) * 0.19);
             display: inline-flex;
             align-items: center;
             justify-content: center;
-            font-size: 20px;
+            font-size: calc(var(--box) * 0.62);
             font-weight: 800;
             color: white;
         }
         .logo-green { background: #22c55e; }
         .logo-red { background: #ef4444; }
         .logo-gray { background: #374151; }
-        /* Mobile responsive logo sizing */
+
+        /* Home screen: 100px = page padding + card padding either side */
+        .logo-home { --box: min(32px, calc((100vw - 100px) / var(--units))); }
+
+        /* In-game header: logo on the left, controls on the right.
+           224px = page + card padding (48) + controls (168) + gap (8). */
+        .game-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            margin-bottom: 12px;
+        }
+        .game-header-controls {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            flex-shrink: 0;
+        }
+        .game-header-info {
+            text-align: right;
+            max-width: 72px;
+            min-width: 0;
+        }
+        .game-header-info > div {
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+        .logo-game { --box: clamp(15px, calc((100vw - 224px) / var(--units)), 32px); }
+
         @media (max-width: 640px) {
-            .logo-container {
-                gap: 2px;
-            }
-            .logo-circle {
-                width: 24px;
-                height: 24px;
-                font-size: 14px;
-            }
-            .logo-box {
-                width: 22px;
-                height: 26px;
-                font-size: 13px;
-            }
+            .logo-home { --box: min(22px, calc((100vw - 100px) / var(--units))); }
+            .logo-game { --box: clamp(15px, calc((100vw - 224px) / var(--units)), 22px); }
+        }
+        /* When a readable logo can't share the row with the controls, give it
+           its own row: long logos (German) on most phones, any logo on very
+           narrow ones. */
+        @media (max-width: 405px) {
+            .game-header.logo-long { flex-direction: column; align-items: stretch; gap: 6px; }
+            .game-header.logo-long .logo-game { --box: min(24px, calc((100vw - 52px) / var(--units))); align-self: flex-start; }
+            .game-header.logo-long .game-header-controls { justify-content: flex-end; }
+            .game-header.logo-long .game-header-info { max-width: none; }
+        }
+        @media (max-width: 359px) {
+            .game-header { flex-direction: column; align-items: stretch; gap: 6px; }
+            .game-header .logo-game { --box: min(24px, calc((100vw - 52px) / var(--units))); align-self: flex-start; }
+            .game-header .game-header-controls { justify-content: flex-end; }
+            .game-header .game-header-info { max-width: none; }
         }
         .banner-enter { animation: slideDown 0.3s ease-out; }
         .banner-exit { animation: slideUp 0.3s ease-in forwards; }
@@ -196,7 +237,32 @@
         var currentLang = localStorage.getItem('5letters_lang') || (navigator.language.startsWith('de') ? 'de' : navigator.language.startsWith('fr') ? 'fr' : 'en');
         var langData = null;
         
-        function t(key) { return (langData && langData.ui && langData.ui[key]) || key; }
+        // Strings the code needs that may not be in the Firebase language data yet
+        var FALLBACK_UI = {
+            en: { alphabetHint: 'Alphabet (Click: exclude, Long press: include)', enterGameCode: 'Enter Game Code' },
+            de: { alphabetHint: 'Alphabet (Klick: ausschließen, Lang drücken: merken)', enterGameCode: 'Spielcode eingeben' },
+            fr: { alphabetHint: 'Alphabet (Clic : exclure, Appui long : confirmer)', enterGameCode: 'Entrer le code' }
+        };
+
+        function t(key) {
+            return (langData && langData.ui && langData.ui[key]) ||
+                (FALLBACK_UI[currentLang] && FALLBACK_UI[currentLang][key]) ||
+                FALLBACK_UI.en[key] || key;
+        }
+
+        // Escape anything that did not originate in this file (player names, words,
+        // game codes, messages) before it goes into an innerHTML string.
+        function esc(value) {
+            return String(value === null || value === undefined ? '' : value)
+                .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+        }
+
+        // Game codes are letters and digits only; they end up in URLs, database
+        // paths and inline handlers, so strip everything else.
+        function cleanGameId(id) {
+            return String(id || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 12);
+        }
         function getAlphabet() { return ((langData && langData.config && langData.config.alphabet) || 'ABCDEFGHIJKLMNOPQRSTUVWXYZ').split(''); }
         function getWords() {
             // First try from loaded langData
@@ -205,7 +271,17 @@
             return loadWordList(currentLang);
         }
 
-        function renderLogo() {
+        function getLogoText() {
+            var logoConfig = langData && langData.ui && langData.ui.logo;
+            return logoConfig ? String(logoConfig.text || 'LETTERS') : '';
+        }
+
+        // Logos longer than "LETTERS"/"LETTRES" (e.g. "BUCHSTABEN") need their own
+        // row in the in-game header on phones.
+        function logoIsLong() { return getLogoText().length > 8; }
+
+        // variant: 'home' (centred on the home card) or 'game' (in-game header)
+        function renderLogo(variant) {
             // Get logo configuration from language data
             var logoConfig = langData && langData.ui && langData.ui.logo;
             if (!logoConfig) {
@@ -213,16 +289,17 @@
                 return '<span class="text-2xl font-bold text-gray-800 logo-font">' + t('logoText') + '</span>';
             }
 
-            var html = '<div class="logo-container">';
+            var text = getLogoText();
+            var colors = logoConfig.colors || [];
+            // Total width in tile-widths: circle (1.1) + each letter and its gap (1.1)
+            var units = (1.1 + text.length * 1.1).toFixed(2);
+
+            var html = '<div class="logo-container logo-' + (variant === 'game' ? 'game' : 'home') + '" style="--units:' + units + '">';
             html += '<span class="logo-circle">5</span>';
 
-            var text = logoConfig.text || 'LETTERS';
-            var colors = logoConfig.colors || [];
-
             for (var i = 0; i < text.length; i++) {
-                var letter = text[i];
-                var color = colors[i] || 'gray';
-                html += '<span class="logo-box logo-' + color + '">' + letter + '</span>';
+                var color = String(colors[i] || 'gray').replace(/[^a-z]/g, '');
+                html += '<span class="logo-box logo-' + color + '">' + esc(text[i]) + '</span>';
             }
 
             html += '</div>';
@@ -315,6 +392,53 @@
 
         function clearActiveGame() {
             localStorage.removeItem('wordoActiveGame_' + visitorId);
+        }
+
+        // ----- Solo game persistence (so a refresh doesn't lose the game) -----
+        function todayKey() { return new Date().toISOString().split('T')[0]; } // YYYY-MM-DD (UTC)
+
+        function saveSoloGame() {
+            try {
+                if (state.singlePlayer && !state.singlePlayer.gameOver) {
+                    localStorage.setItem('wordoSoloGame_' + visitorId, JSON.stringify(state.singlePlayer));
+                } else {
+                    localStorage.removeItem('wordoSoloGame_' + visitorId);
+                }
+            } catch (e) { /* storage unavailable or full - the game still works */ }
+        }
+
+        function clearSoloGame() {
+            try { localStorage.removeItem('wordoSoloGame_' + visitorId); } catch (e) {}
+        }
+
+        function loadSoloGame() {
+            try {
+                var saved = JSON.parse(localStorage.getItem('wordoSoloGame_' + visitorId));
+                if (!saved || saved.gameOver || typeof saved.secretWord !== 'string' || !Array.isArray(saved.guesses)) return null;
+                // A game belongs to the language it was started in
+                if (saved.lang && saved.lang !== currentLang) return null;
+                // Yesterday's unfinished daily word is no longer "today's"
+                if (saved.isDailyWord && saved.dailyDate !== todayKey()) return null;
+                saved.letterStates = saved.letterStates || {};
+                saved.confirmedLetters = saved.confirmedLetters || [];
+                return saved;
+            } catch (e) {
+                return null;
+            }
+        }
+
+        // The daily word counts as played once it has been finished (won or given
+        // up), per language. 'lastDailyDate' is the pre-existing key, which was set
+        // when the daily game started.
+        function isDailyDone() {
+            var today = todayKey();
+            return localStorage.getItem('wordoDailyDone_' + currentLang) === today ||
+                localStorage.getItem('lastDailyDate') === today;
+        }
+
+        function markDailyDone(sp) {
+            if (!sp || !sp.isDailyWord) return;
+            try { localStorage.setItem('wordoDailyDone_' + (sp.lang || currentLang), sp.dailyDate || todayKey()); } catch (e) {}
         }
 
         function loadSoundEnabled() {
@@ -630,7 +754,7 @@
             'WOVEN','WRATH','WREAK','WRECK','WREST','WRING','WRIST','WRITE','WRONG','WROTE',
             'YACHT','YARDS','YARNS','YAWNS','YEARN','YEARS','YEAST','YIELD','YOUNG','YOURS',
             'YOUTH','ZEBRA','ZESTY','ZILCH','ZINCS','ZONAL','ZONES'
-        ].filter(function(w) { return hasUniqueLetters(w); });
+        ].filter(function(w) { return w.length === 5 && hasUniqueLetters(w); });
 
         function toggleSound() {
             state.soundEnabled = !state.soundEnabled;
@@ -713,16 +837,22 @@
             var urlParams = new URLSearchParams(window.location.search);
             var gameCode = urlParams.get('game');
             var langParam = urlParams.get('lang');
-            if (gameCode) {
-                state.gameId = gameCode.toUpperCase();
+            if (gameCode && cleanGameId(gameCode)) {
+                state.gameId = cleanGameId(gameCode);
                 state.message = 'Enter your name to join game ' + state.gameId;
                 // Switch to the game's language if specified
-                if (langParam && langParam !== currentLang) {
+                if (langParam && /^[a-z]{2}$/.test(langParam) && langParam !== currentLang) {
                     switchLanguage(langParam);
                 }
             }
         }
         checkUrlForGame();
+
+        // Resume an unfinished solo game after a refresh, unless the player
+        // arrived on an invite link or has a two-player game to rejoin.
+        if (!state.gameId && !loadActiveGame()) {
+            state.singlePlayer = loadSoloGame();
+        }
 
         function tryRejoinActiveGame() {
             var activeGame = loadActiveGame();
@@ -758,13 +888,13 @@
                 if (myWord.indexOf(guess[i]) !== -1) matchingLetters.push(guess[i]);
             }
             var matchingLettersHtml = matchingLetters.length > 0 
-                ? matchingLetters.map(function(l) { return '<span class="inline-block w-8 h-8 bg-white text-orange-600 rounded text-center leading-8 font-bold mx-1">' + l + '</span>'; }).join('')
+                ? matchingLetters.map(function(l) { return '<span class="inline-block w-8 h-8 bg-white text-orange-600 rounded text-center leading-8 font-bold mx-1">' + esc(l) + '</span>'; }).join('')
                 : '<span class="text-orange-200">None</span>';
             
             bannerEl.innerHTML = '<div onclick="dismissBanner()" class="fixed top-0 left-0 right-0 bg-gradient-to-r from-orange-500 to-red-500 text-white p-4 shadow-lg z-50 banner-enter cursor-pointer">' +
                 '<div class="max-w-2xl mx-auto text-center">' +
-                '<p class="font-bold text-lg mb-2">' + opponentName + ' guessed: <span class="tracking-widest bg-white/20 px-2 py-1 rounded">' + guess + '</span></p>' +
-                '<p class="text-sm mb-2">Letters matching your word: ' + matchingLettersHtml + ' (' + matchCount + ' match' + (matchCount !== 1 ? 'es' : '') + ')</p>' +
+                '<p class="font-bold text-lg mb-2">' + esc(opponentName) + ' guessed: <span class="tracking-widest bg-white/20 px-2 py-1 rounded">' + esc(guess) + '</span></p>' +
+                '<p class="text-sm mb-2">Letters matching your word: ' + matchingLettersHtml + ' (' + esc(matchCount) + ' match' + (matchCount !== 1 ? 'es' : '') + ')</p>' +
                 '<p class="font-semibold text-yellow-200">⚡ ' + t('yourTurnNow') + '</p>' +
                 '<p class="text-xs mt-2 text-orange-200">Tap to dismiss</p>' +
                 '</div></div>';
@@ -828,8 +958,9 @@
         function joinGame() {
             if (!state.playerName.trim()) { state.message = 'Please enter your name'; render(); return; }
             savePlayerName(state.playerName);
-            state.gameId = state.gameId.toUpperCase();
+            state.gameId = cleanGameId(state.gameId);
             var gameId = state.gameId;
+            if (!gameId) { state.message = 'Game not found'; render(); return; }
             database.ref('games/' + gameId).once('value').then(function(snapshot) {
                 if (!snapshot.exists()) { state.message = 'Game not found'; render(); return; }
                 var game = snapshot.val();
@@ -1066,7 +1197,7 @@
             // Check if there's already a rematch game created by opponent
             if (state.gameState && state.gameState.rematchGameId) {
                 // Join the existing rematch game
-                var rematchId = state.gameState.rematchGameId;
+                var rematchId = cleanGameId(state.gameState.rematchGameId);
                 database.ref('games/' + state.gameId).off('value');
                 clearActiveGame();
                 state.gameState = null;
@@ -1154,6 +1285,7 @@
             state.lastOpponentGuessCount = 0;
             state.gameId = '';
             state.singlePlayer = null;
+            clearSoloGame();
             state.showQuitConfirm = false;
             state.showShareModal = false;
             window.history.pushState({}, '', window.location.pathname);
@@ -1186,8 +1318,10 @@
         }
 
         // Get formatted date for sharing (e.g., "1st Jan")
-        function getFormattedDate() {
-            var now = new Date();
+        // dateStr: optional 'YYYY-MM-DD' (the day the daily word belongs to);
+        // defaults to today.
+        function getFormattedDate(dateStr) {
+            var now = /^\d{4}-\d{2}-\d{2}$/.test(dateStr || '') ? new Date(dateStr + 'T00:00:00Z') : new Date();
             var day = now.getUTCDate();
             var months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
             var month = months[now.getUTCMonth()];
@@ -1204,20 +1338,16 @@
         function startSinglePlayer() {
             var words = getWords() || WORD_LIST;
             // Filter to only words with unique letters
-            var validWords = words.filter(function(w) { return hasUniqueLetters(w); });
+            var validWords = words.filter(function(w) { return w.length === 5 && hasUniqueLetters(w); });
 
-            // Check if this is the player's first game today
-            var lastDailyWord = localStorage.getItem('lastDailyWord');
-            var lastDailyDate = localStorage.getItem('lastDailyDate');
-            var today = new Date().toISOString().split('T')[0]; // YYYY-MM-DD
-            var isDailyWordGame = !lastDailyWord || lastDailyDate !== today;
+            // The daily word is offered until it has been finished (won or given
+            // up) today; quitting or refreshing part-way does not use it up.
+            var today = todayKey();
+            var isDailyWordGame = !isDailyDone();
 
             var selectedWord;
             if (isDailyWordGame) {
-                // First game of the day - use daily word
                 selectedWord = getDailyWord(validWords);
-                localStorage.setItem('lastDailyWord', selectedWord);
-                localStorage.setItem('lastDailyDate', today);
             } else {
                 // Subsequent games - use random word
                 selectedWord = validWords[Math.floor(Math.random() * validWords.length)];
@@ -1230,10 +1360,13 @@
                 confirmedLetters: [],
                 gameOver: false,
                 won: false,
-                isDailyWord: isDailyWordGame
+                isDailyWord: isDailyWordGame,
+                dailyDate: isDailyWordGame ? today : null,
+                lang: currentLang
             };
             state.currentGuess = '';
             state.message = '';
+            saveSoloGame();
             logEvent('game_started', { mode: 'solo', isDailyWord: isDailyWordGame });
             render();
         }
@@ -1269,16 +1402,19 @@
                         myWord: '-',
                         theirWord: secretWord,
                         guessData: state.singlePlayer.guesses.slice(-3), // Last 3 guesses for sharing
-                        isDailyWord: state.singlePlayer.isDailyWord
+                        isDailyWord: state.singlePlayer.isDailyWord,
+                        dailyDate: state.singlePlayer.dailyDate
                     };
                     saveGameToHistory(gameRecord);
                     updateStats(true, state.singlePlayer.guesses.length);
                     state.lastGameResult = gameRecord;
+                    markDailyDone(state.singlePlayer);
                     logEvent('game_completed', { mode: 'solo', won: true, guesses: state.singlePlayer.guesses.length });
                 } else {
                     if (matchCount > 0) { playSound('match'); haptic('medium'); }
                     else { playSound('click'); haptic('light'); }
                 }
+                saveSoloGame();
                 render();
             });
         }
@@ -1310,6 +1446,7 @@
                 }
                 haptic('light');
             }
+            saveSoloGame();
             render();
         }
 
@@ -1326,11 +1463,14 @@
                 myWord: '-',
                 theirWord: state.singlePlayer.secretWord,
                 guessData: state.singlePlayer.guesses.slice(-3),
-                isDailyWord: state.singlePlayer.isDailyWord
+                isDailyWord: state.singlePlayer.isDailyWord,
+                dailyDate: state.singlePlayer.dailyDate
             };
             saveGameToHistory(gameRecord);
             updateStats(false, 0);
             state.lastGameResult = gameRecord;
+            markDailyDone(state.singlePlayer);
+            saveSoloGame();
             logEvent('game_completed', { mode: 'solo', won: false, guesses: state.singlePlayer.guesses.length, gaveUp: true });
             render();
         }
@@ -1373,7 +1513,7 @@
             var header;
             if (result.isDailyWord) {
                 // Special format for daily word
-                var formattedDate = getFormattedDate();
+                var formattedDate = getFormattedDate(result.dailyDate);
                 var guessText = result.guesses === 1 ? 'guess' : 'guesses';
                 header = "Today's 5letters " + formattedDate + ' - ' + result.guesses + ' ' + guessText;
             } else {
@@ -1467,7 +1607,7 @@
                     '<div class="bg-white rounded-2xl shadow-2xl p-6 max-w-sm w-full">' +
                     '<div class="text-center mb-4"><div class="inline-block p-3 bg-orange-100 rounded-full"><svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 24 24" fill="currentColor" class="text-orange-600"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg></div></div>' +
                     '<h3 class="text-xl font-bold text-gray-800 mb-2 text-center">Blitz Mode Request</h3>' +
-                    '<p class="text-gray-600 mb-4 text-center"><strong>' + requesterName + '</strong> wants to play in Blitz Mode!</p>' +
+                    '<p class="text-gray-600 mb-4 text-center"><strong>' + esc(requesterName) + '</strong> wants to play in Blitz Mode!</p>' +
                     '<div class="bg-orange-50 rounded-lg p-3 mb-4 text-sm text-gray-700"><p class="mb-2">⚡ <strong>Blitz Mode:</strong> Both players can guess simultaneously without waiting for turns.</p>' +
                     '<p class="text-xs text-gray-600">Race to guess your opponent\'s word first!</p></div>' +
                     '<div class="flex gap-3">' +
@@ -1509,10 +1649,10 @@
                         var resultText = game.won ? t('wonIn') + ' ' + game.guesses : t('lost');
                         historyHtml += '<div class="' + resultClass + ' border rounded-lg p-3 mb-2">' +
                             '<div class="flex justify-between items-center">' +
-                            '<div><span class="font-semibold">vs ' + game.opponent + '</span>' +
+                            '<div><span class="font-semibold">vs ' + esc(game.opponent) + '</span>' +
                             '<span class="text-xs text-gray-500 ml-2">' + dateStr + '</span></div>' +
                             '<span class="text-sm font-bold">' + resultText + '</span></div>' +
-                            '<div class="text-xs text-gray-600 mt-1">' + t('yourWord') + ' ' + game.myWord + ' · ' + t('theirWord') + ' ' + game.theirWord + '</div>' +
+                            '<div class="text-xs text-gray-600 mt-1">' + t('yourWord') + ' ' + esc(game.myWord) + ' · ' + t('theirWord') + ' ' + esc(game.theirWord) + '</div>' +
                             '</div>';
                     });
                 }
@@ -1541,7 +1681,7 @@
                 for (var i = 0; i < circlePositions.length; i++) {
                     var pos = circlePositions[i];
                     circleSvg += '<g><circle cx="' + pos.x + '" cy="' + pos.y + '" r="14" fill="' + (pos.letter ? '#22c55e' : '#f3f4f6') + '" stroke="#d1d5db" stroke-width="2"/>' +
-                        '<text x="' + pos.x + '" y="' + pos.y + '" text-anchor="middle" dy="5" font-size="14" font-weight="bold" fill="' + (pos.letter ? 'white' : '#9ca3af') + '">' + pos.letter + '</text></g>';
+                        '<text x="' + pos.x + '" y="' + pos.y + '" text-anchor="middle" dy="5" font-size="14" font-weight="bold" fill="' + (pos.letter ? 'white' : '#9ca3af') + '">' + esc(pos.letter) + '</text></g>';
                 }
 
                 var alphabetHtml = '';
@@ -1549,7 +1689,7 @@
                     var letter = getAlphabet()[i];
                     var lState = letterStates[letter];
                     var btnClass = lState === 'excluded' ? 'bg-red-500 text-white line-through' : lState === 'included' ? 'bg-green-500 text-white' : 'bg-gray-200 text-gray-800 hover:bg-gray-300';
-                    alphabetHtml += '<button data-letter="' + letter + '" data-sp="true" class="sp-letter-btn w-9 h-9 rounded font-bold text-base transition ' + btnClass + '">' + letter + '</button>';
+                    alphabetHtml += '<button data-letter="' + esc(letter) + '" data-sp="true" class="sp-letter-btn w-9 h-9 rounded font-bold text-base transition ' + btnClass + '">' + esc(letter) + '</button>';
                 }
 
                 var guessesHtml = '';
@@ -1561,11 +1701,11 @@
                             var letter = guess.word[j];
                             var lState = letterStates[letter];
                             var letterClass = lState === 'excluded' ? 'bg-red-500 text-white' : lState === 'included' ? 'bg-green-500 text-white' : 'bg-gray-300 text-gray-800';
-                            coloredWord += '<span class="inline-block w-7 h-7 rounded text-center leading-7 font-bold text-sm ' + letterClass + '">' + letter + '</span>';
+                            coloredWord += '<span class="inline-block w-7 h-7 rounded text-center leading-7 font-bold text-sm ' + letterClass + '">' + esc(letter) + '</span>';
                         }
                         var isNewest = (i === sp.guesses.length - 1);
                         guessesHtml += '<div class="bg-gray-100 rounded-lg p-2 flex justify-between items-center' + (isNewest ? ' guess-row' : '') + '"><div class="flex gap-0.5">' + coloredWord + '</div>' +
-                            '<span class="bg-purple-500 text-white px-2 py-0.5 rounded-full text-sm font-bold">' + guess.matches + '</span></div>';
+                            '<span class="bg-purple-500 text-white px-2 py-0.5 rounded-full text-sm font-bold">' + esc(guess.matches) + '</span></div>';
                     }
                 } else {
                     guessesHtml = '<div class="text-gray-400 text-center py-4 text-sm">' + t('noGuessesYet') + '</div>';
@@ -1574,20 +1714,20 @@
                 var gameEndBanner = '';
                 if (sp.gameOver) {
                     if (sp.won) {
-                        gameEndBanner = '<div class="fixed top-0 left-0 right-0 bg-gradient-to-r from-green-500 to-emerald-600 text-white p-4 shadow-lg z-50">' +
+                        gameEndBanner = '<div class="sticky top-0 bg-gradient-to-r from-green-500 to-emerald-600 text-white p-4 shadow-lg z-50">' +
                             '<div class="max-w-2xl mx-auto text-center">' +
                             '<h2 class="text-2xl font-bold mb-1">' + t('youWon') + '</h2>' +
-                            '<p class="text-sm mb-3">' + t('guessedIn') + ' ' + sp.guesses.length + ' ' + t('tries') + ' ' + t('theWordWas') + ' ' + sp.secretWord + '</p>' +
+                            '<p class="text-sm mb-3">' + t('guessedIn').trim() + ' ' + sp.guesses.length + ' ' + t('tries').trim() + ' ' + t('theWordWas').trim() + ' ' + esc(sp.secretWord) + '</p>' +
                             '<div class="flex justify-center gap-2">' +
                             '<button onclick="shareResult()" class="bg-white/20 hover:bg-white/30 text-white font-bold py-2 px-4 rounded-lg transition">' + t('share') + '</button>' +
                             '<button onclick="startSinglePlayer()" class="bg-white text-green-600 font-bold py-2 px-6 rounded-lg hover:bg-gray-100 transition">' + t('playAgain') + '</button>' +
                             '<button onclick="cancelGame()" class="bg-white/20 hover:bg-white/30 text-white font-bold py-2 px-4 rounded-lg transition">' + t('home') + '</button>' +
                             '</div></div></div>';
                     } else {
-                        gameEndBanner = '<div class="fixed top-0 left-0 right-0 bg-gradient-to-r from-red-500 to-rose-600 text-white p-4 shadow-lg z-50">' +
+                        gameEndBanner = '<div class="sticky top-0 bg-gradient-to-r from-red-500 to-rose-600 text-white p-4 shadow-lg z-50">' +
                             '<div class="max-w-2xl mx-auto text-center">' +
                             '<h2 class="text-2xl font-bold mb-1">' + t('gameOver') + '</h2>' +
-                            '<p class="text-sm mb-3">' + t('theWordWas') + ': <span class="font-bold">' + sp.secretWord + '</span></p>' +
+                            '<p class="text-sm mb-3">' + t('theWordWas').trim() + ': <span class="font-bold">' + esc(sp.secretWord) + '</span></p>' +
                             '<div class="flex justify-center gap-2">' +
                             '<button onclick="startSinglePlayer()" class="bg-white text-red-600 font-bold py-2 px-6 rounded-lg hover:bg-gray-100 transition">' + t('tryAgain') + '</button>' +
                             '<button onclick="cancelGame()" class="bg-white/20 hover:bg-white/30 text-white font-bold py-2 px-4 rounded-lg transition">' + t('home') + '</button>' +
@@ -1609,13 +1749,13 @@
                 var isFirstGuess = sp.guesses.length === 0;
                 if (!sp.gameOver) {
                     var inputClass = isFirstGuess 
-                        ? 'flex-1 px-4 py-4 border-3 border-purple-400 rounded-lg text-xl uppercase text-center focus:outline-none focus:border-purple-600 shadow-lg bg-purple-50'
-                        : 'flex-1 px-4 py-3 border-2 border-gray-300 rounded-lg text-lg uppercase text-center focus:outline-none focus:border-purple-500';
+                        ? 'flex-1 min-w-0 px-4 py-4 border-3 border-purple-400 rounded-lg text-xl uppercase text-center focus:outline-none focus:border-purple-600 shadow-lg bg-purple-50'
+                        : 'flex-1 min-w-0 px-4 py-3 border-2 border-gray-300 rounded-lg text-lg uppercase text-center focus:outline-none focus:border-purple-500';
                     var buttonClass = isFirstGuess
                         ? 'bg-purple-600 hover:bg-purple-700 text-white font-bold py-4 px-8 rounded-lg transition text-lg shadow-lg'
                         : 'bg-purple-500 hover:bg-purple-600 text-white font-bold py-3 px-6 rounded-lg transition';
                     guessInputHtml = '<div class="mb-3"><div class="flex gap-2">' +
-                        '<input type="text" id="spGuess" placeholder="' + (isFirstGuess ? t('typeGuessHere') : t('enterGuess')) + '" value="' + state.currentGuess + '" maxlength="5" autocapitalize="characters" autocomplete="off" class="' + inputClass + '">' +
+                        '<input type="text" id="spGuess" placeholder="' + (isFirstGuess ? t('typeGuessHere') : t('enterGuess')) + '" value="' + esc(state.currentGuess) + '" maxlength="5" autocapitalize="characters" autocomplete="off" class="' + inputClass + '">' +
                         '<button onclick="state.currentGuess = document.getElementById(\'spGuess\').value; makeSinglePlayerGuess()" class="' + buttonClass + '">' + t('go') + '</button></div></div>';
                 }
 
@@ -1625,10 +1765,10 @@
                 var alphabetHint = generateHintsHtml('alphabet');
                 var firstGuessHint = (sp.guesses.length === 1) ? generateHintsHtml('first_guess') : '';
 
-                app.innerHTML = gameEndBanner + '<div class="max-w-2xl mx-auto p-2' + (gameEndBanner ? ' pt-24' : '') + '"><div class="bg-white rounded-2xl shadow-2xl p-4 mb-2">' +
-                    '<div class="flex items-center justify-between mb-3">' +
-                    renderLogo() +
-                    '<div class="flex items-center gap-2">' +
+                app.innerHTML = gameEndBanner + '<div class="max-w-2xl mx-auto p-2"><div class="bg-white rounded-2xl shadow-2xl p-4 mb-2">' +
+                    '<div class="game-header' + (logoIsLong() ? ' logo-long' : '') + '">' +
+                    renderLogo('game') +
+                    '<div class="game-header-controls">' +
                     '<button onclick="toggleSound()" class="p-1 hover:bg-gray-100 rounded-lg" title="' + (state.soundEnabled ? 'Mute' : 'Unmute') + '">' +
                     (state.soundEnabled 
                         ? '<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path><path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path></svg>'
@@ -1636,8 +1776,8 @@
                     '</button>' +
                     '<button onclick="state.showStats = true; render()" class="p-1 hover:bg-gray-100 rounded-lg" title="Stats"><svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="20" x2="18" y2="10"></line><line x1="12" y1="20" x2="12" y2="4"></line><line x1="6" y1="20" x2="6" y2="14"></line></svg></button>' +
                     (!sp.gameOver ? '<button onclick="confirmQuit()" class="p-1 hover:bg-gray-100 rounded-lg" title="Quit"><svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg></button>' : '') +
-                    '<div class="text-right"><div class="bg-gray-100 rounded px-2 py-1 text-xs font-bold">Solo</div>' +
-                    '<div class="text-xs text-gray-500">' + sp.guesses.length + '' + t('guesses') + '</div></div></div></div>' +
+                    '<div class="game-header-info"><div class="bg-gray-100 rounded px-2 py-1 text-xs font-bold">Solo</div>' +
+                    '<div class="text-xs text-gray-500">' + sp.guesses.length + ' ' + t('guesses').trim() + '</div></div></div></div>' +
                     goalHint +
                     startHint +
                     guessInputHtml +
@@ -1646,7 +1786,7 @@
                     '<div class="mb-3"><div class="text-xs text-gray-600 mb-1 font-semibold">' + t('alphabetHint') + '</div>' +
                     '<div class="flex flex-wrap gap-1" id="spAlphabet">' + alphabetHtml + '</div></div>' +
                     firstGuessHint +
-                    (state.message ? '<div class="mb-2 p-2 bg-purple-100 text-purple-800 rounded-lg text-center text-sm">' + state.message + '</div>' : '') +
+                    (state.message ? '<div class="mb-2 p-2 bg-purple-100 text-purple-800 rounded-lg text-center text-sm">' + esc(state.message) + '</div>' : '') +
                     (!sp.gameOver ? '<button onclick="giveUpSinglePlayer()" class="w-full mb-3 text-gray-500 hover:text-gray-700 text-sm">' + t('giveUp') + '</button>' : '') +
                     '<div class="border-t pt-3"><div class="text-xs text-gray-600 mb-2 font-semibold">' + t('yourGuesses') + '</div>' +
                     '<div class="space-y-1 max-h-72 overflow-y-auto">' + guessesHtml + '</div></div></div>' +
@@ -1699,7 +1839,7 @@
                     shareModal = '<div class="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-50">' +
                         '<div class="bg-white rounded-2xl shadow-2xl p-6 max-w-sm w-full">' +
                         '<h3 class="text-xl font-bold text-gray-800 mb-2">' + t('gameCreated') + '</h3>' +
-                        '<p class="text-gray-600 mb-4">' + t('code') + ': <span class="font-bold text-purple-600">' + state.gameId + '</span></p>' +
+                        '<p class="text-gray-600 mb-4">' + t('code') + ': <span class="font-bold text-purple-600">' + esc(state.gameId) + '</span></p>' +
                         '<div class="flex flex-col gap-3">' +
                         '<button onclick="shareGame(\'' + gameUrl + '\')" class="w-full bg-green-500 hover:bg-green-600 text-white font-bold py-3 px-6 rounded-lg transition">' + t('shareInviteLink') + '</button>' +
                         '<button onclick="state.showShareModal = false; render()" class="w-full bg-purple-500 hover:bg-purple-600 text-white font-bold py-3 px-6 rounded-lg transition">' + t('continue') + '</button>' +
@@ -1707,14 +1847,14 @@
                 }
                 var hasGameCode = state.gameId && state.gameId.length > 0;
                 var buttonsHtml = hasGameCode 
-                    ? '<button onclick="state.playerName = document.getElementById(\'playerName\').value; joinGame()" class="w-full bg-purple-500 hover:bg-purple-600 text-white font-bold py-3 px-6 rounded-lg transition text-lg">' + t('joinGame') + ' ' + state.gameId + '</button>'
+                    ? '<button onclick="state.playerName = document.getElementById(\'playerName\').value; joinGame()" class="w-full bg-purple-500 hover:bg-purple-600 text-white font-bold py-3 px-6 rounded-lg transition text-lg">' + t('joinGame') + ' ' + esc(state.gameId) + '</button>'
                     : '<button onclick="startSinglePlayer()" class="w-full bg-purple-600 hover:bg-purple-700 text-white font-bold py-4 px-4 rounded-lg transition text-lg shadow-lg">' + t('playNow') + '</button>' +
                       '<div class="flex gap-3 mt-4 pt-4 border-t border-gray-200">' +
                       '<button onclick="state.playerName = document.getElementById(\'playerName\').value; createGame()" class="flex-1 bg-green-500 hover:bg-green-600 text-white font-bold py-2 px-3 rounded-lg transition text-sm">' + t('twoPlayerStart') + '</button>' +
                       '<button onclick="state.playerName = document.getElementById(\'playerName\').value; if(!state.playerName.trim()) { state.message = t(\'enterName\'); render(); return; } state.showJoinModal = true; render()" class="flex-1 bg-gray-500 hover:bg-gray-600 text-white font-bold py-2 px-3 rounded-lg transition text-sm">' + t('joinTwoPlayer') + '</button></div>';
                 
                 app.innerHTML = '<div class="min-h-screen flex flex-col items-center justify-center p-4"><div class="bg-white rounded-2xl shadow-2xl p-8 max-w-md w-full">' +
-                    '<div class="flex justify-center mb-2">' + renderLogo() + '</div>' +
+                    '<div class="flex justify-center mb-2">' + renderLogo('home') + '</div>' +
                     '<div class="flex justify-center items-center gap-4 mb-6">' +
                     '<button onclick="state.showInstructions = true; render()" class="text-purple-600 hover:text-purple-800 text-sm font-semibold">' + t('howToPlay') + '</button>' +
                     '<button onclick="state.showStats = true; render()" class="text-purple-600 hover:text-purple-800 text-sm font-semibold">' + t('yourStats') + '</button>' +
@@ -1723,9 +1863,9 @@
                         ? '<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path><path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path></svg>'
                         : '<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><line x1="23" y1="9" x2="17" y2="15"></line><line x1="17" y1="9" x2="23" y2="15"></line></svg>') +
                     '</button></div>' +
-                    '<input type="text" id="playerName" placeholder="' + t('namePlaceholder') + '" value="' + state.playerName + '" class="w-full px-4 py-3 border-2 border-gray-300 rounded-lg mb-4 text-lg focus:outline-none focus:border-purple-500">' +
+                    '<input type="text" id="playerName" placeholder="' + t('namePlaceholder') + '" value="' + esc(state.playerName) + '" class="w-full px-4 py-3 border-2 border-gray-300 rounded-lg mb-4 text-lg focus:outline-none focus:border-purple-500">' +
                     buttonsHtml +
-                    (state.message ? '<div class="mt-4 p-3 bg-purple-100 text-purple-800 rounded-lg text-center">' + state.message + '</div>' : '') +
+                    (state.message ? '<div class="mt-4 p-3 bg-purple-100 text-purple-800 rounded-lg text-center">' + esc(state.message) + '</div>' : '') +
                     '<div class="flex justify-center gap-4 mt-4"><button onclick="switchLanguage(\'en\')" class="text-2xl ' + (currentLang==='en'?'':'opacity-40') + '">🇬🇧</button><button onclick="switchLanguage(\'de\')" class="text-2xl ' + (currentLang==='de'?'':'opacity-40') + '">🇩🇪</button><button onclick="switchLanguage(\'fr\')" class="text-2xl ' + (currentLang==='fr'?'':'opacity-40') + '">🇫🇷</button></div>' +
                     '</div><p class="text-gray-500 text-xs mt-4">Copyright 2026 5letters.fun</p></div>' + joinModal + shareModal + modals;
                 return;
@@ -1740,25 +1880,25 @@
                 if (playerCount === 1) {
                     statusHtml = '<div class="mt-4 p-4 bg-yellow-100 text-yellow-800 rounded-lg text-center">' +
                         '<p class="font-semibold mb-2">⏳ ' + t('waitingForOpponent') + '</p>' +
-                        '<p class="text-sm mb-3">' + t('code') + ': <span class="font-bold">' + state.gameId + '</span></p>' +
+                        '<p class="text-sm mb-3">' + t('code') + ': <span class="font-bold">' + esc(state.gameId) + '</span></p>' +
                         '<div class="flex gap-2 justify-center">' +
                         '<button onclick="shareGame(\'' + gameUrl + '\')" class="bg-green-500 hover:bg-green-600 text-white font-bold py-2 px-4 rounded-lg transition text-sm">' + t('shareInvite') + '</button>' +
                         '<button onclick="cancelGame()" class="bg-gray-400 hover:bg-gray-500 text-white font-bold py-2 px-4 rounded-lg transition text-sm">' + t('cancel') + '</button>' +
                         '</div></div>';
                 } else if (opponent && !opponent.wordSet) {
                     statusHtml = '<div class="mt-4 p-3 bg-yellow-100 text-yellow-800 rounded-lg text-center">' +
-                        '<p>' + t('waitingFor') + ' ' + opponent.name + '...</p>' +
+                        '<p>' + t('waitingFor') + ' ' + esc(opponent.name) + '...</p>' +
                         '<button onclick="cancelGame()" class="mt-2 bg-gray-400 hover:bg-gray-500 text-white font-bold py-1 px-3 rounded-lg transition text-sm">' + t('cancel') + '</button>' +
                         '</div>';
                 } else if (opponent && opponent.wordSet) {
-                    statusHtml = '<div class="mt-4 p-3 bg-green-100 text-green-800 rounded-lg text-center">🎉 ' + opponent.name + ' ' + t('isReady') + '</div>';
+                    statusHtml = '<div class="mt-4 p-3 bg-green-100 text-green-800 rounded-lg text-center">🎉 ' + esc(opponent.name) + ' ' + t('isReady') + '</div>';
                 }
                 app.innerHTML = '<div class="min-h-screen flex items-center justify-center p-4"><div class="bg-white rounded-2xl shadow-2xl p-8 max-w-md w-full">' +
                     '<h2 class="text-3xl font-bold text-gray-800 mb-6 text-center">' + t('chooseSecretWord') + '</h2>' +
                     '<p class="text-gray-600 mb-4 text-center">' + t('pickWord') + '</p>' +
-                    '<input type="text" id="myWord" placeholder="' + t('secretWordPlaceholder') + '" value="' + state.myWord + '" maxlength="5" autocapitalize="characters" autocomplete="off" class="w-full px-4 py-3 border-2 border-gray-300 rounded-lg mb-4 text-lg uppercase text-center focus:outline-none focus:border-purple-500">' +
+                    '<input type="text" id="myWord" placeholder="' + t('secretWordPlaceholder') + '" value="' + esc(state.myWord) + '" maxlength="5" autocapitalize="characters" autocomplete="off" class="w-full px-4 py-3 border-2 border-gray-300 rounded-lg mb-4 text-lg uppercase text-center focus:outline-none focus:border-purple-500">' +
                     '<button onclick="state.myWord = document.getElementById(\'myWord\').value; setSecretWord()" class="w-full bg-purple-500 hover:bg-purple-600 text-white font-bold py-3 px-6 rounded-lg transition text-lg">' + t('setWord') + '</button>' +
-                    (state.message ? '<div class="mt-4 p-3 bg-purple-100 text-purple-800 rounded-lg text-center">' + state.message + '</div>' : '') +
+                    (state.message ? '<div class="mt-4 p-3 bg-purple-100 text-purple-800 rounded-lg text-center">' + esc(state.message) + '</div>' : '') +
                     statusHtml +
                     '<button onclick="cancelGame()" class="w-full mt-4 text-gray-500 hover:text-gray-700 text-sm">' + t('backToHome') + '</button>' +
                     '</div></div>' + modals;
@@ -1784,7 +1924,7 @@
             for (var i = 0; i < circlePositions.length; i++) {
                 var pos = circlePositions[i];
                 circleSvg += '<g><circle cx="' + pos.x + '" cy="' + pos.y + '" r="14" fill="' + (pos.letter ? '#22c55e' : '#f3f4f6') + '" stroke="#d1d5db" stroke-width="2"/>' +
-                    '<text x="' + pos.x + '" y="' + pos.y + '" text-anchor="middle" dy="5" font-size="14" font-weight="bold" fill="' + (pos.letter ? 'white' : '#9ca3af') + '">' + pos.letter + '</text></g>';
+                    '<text x="' + pos.x + '" y="' + pos.y + '" text-anchor="middle" dy="5" font-size="14" font-weight="bold" fill="' + (pos.letter ? 'white' : '#9ca3af') + '">' + esc(pos.letter) + '</text></g>';
             }
 
             var alphabetHtml = '';
@@ -1792,7 +1932,7 @@
                 var letter = getAlphabet()[i];
                 var lState = letterStates[letter];
                 var btnClass = lState === 'excluded' ? 'bg-red-500 text-white line-through' : lState === 'included' ? 'bg-green-500 text-white' : 'bg-gray-200 text-gray-800 hover:bg-gray-300';
-                alphabetHtml += '<button data-letter="' + letter + '" class="letter-btn w-9 h-9 rounded font-bold text-base transition ' + btnClass + '">' + letter + '</button>';
+                alphabetHtml += '<button data-letter="' + esc(letter) + '" class="letter-btn w-9 h-9 rounded font-bold text-base transition ' + btnClass + '">' + esc(letter) + '</button>';
             }
 
             var guessesHtml = '';
@@ -1804,11 +1944,11 @@
                         var letter = guess.word[j];
                         var lState = letterStates[letter];
                         var letterClass = lState === 'excluded' ? 'bg-red-500 text-white' : lState === 'included' ? 'bg-green-500 text-white' : 'bg-gray-300 text-gray-800';
-                        coloredWord += '<span class="inline-block w-7 h-7 rounded text-center leading-7 font-bold text-sm ' + letterClass + '">' + letter + '</span>';
+                        coloredWord += '<span class="inline-block w-7 h-7 rounded text-center leading-7 font-bold text-sm ' + letterClass + '">' + esc(letter) + '</span>';
                     }
                     var isNewest = (i === myPlayer.guesses.length - 1);
                     guessesHtml += '<div class="bg-gray-100 rounded-lg p-2 flex justify-between items-center' + (isNewest ? ' guess-row' : '') + '"><div class="flex gap-0.5">' + coloredWord + '</div>' +
-                        '<span class="bg-purple-500 text-white px-2 py-0.5 rounded-full text-sm font-bold">' + guess.matches + '</span></div>';
+                        '<span class="bg-purple-500 text-white px-2 py-0.5 rounded-full text-sm font-bold">' + esc(guess.matches) + '</span></div>';
                 }
             } else {
                 guessesHtml = '<div class="text-gray-400 text-center py-4 text-sm">' + t('noGuessesYet') + '</div>';
@@ -1817,20 +1957,20 @@
             var gameEndContent = '';
             var gameEndBanner = '';
             if (myPlayer.won) {
-                gameEndBanner = '<div class="fixed top-0 left-0 right-0 bg-gradient-to-r from-green-500 to-emerald-600 text-white p-4 shadow-lg z-50">' +
+                gameEndBanner = '<div class="sticky top-0 bg-gradient-to-r from-green-500 to-emerald-600 text-white p-4 shadow-lg z-50">' +
                     '<div class="max-w-2xl mx-auto text-center">' +
                     '<h2 class="text-2xl font-bold mb-1">' + t('youWon') + '</h2>' +
-                    '<p class="text-sm mb-3">' + t('guessedIn') + ' ' + myPlayer.guesses.length + ' ' + t('tries') + '</p>' +
+                    '<p class="text-sm mb-3">' + t('guessedIn').trim() + ' ' + myPlayer.guesses.length + ' ' + t('tries').trim() + '</p>' +
                     '<div class="flex justify-center gap-2">' +
                     '<button onclick="shareResult()" class="bg-white/20 hover:bg-white/30 text-white font-bold py-2 px-4 rounded-lg transition">' + t('share') + '</button>' +
                     '<button onclick="startRematch()" class="bg-white text-green-600 font-bold py-2 px-6 rounded-lg hover:bg-gray-100 transition">' + t('rematch') + '</button>' +
                     '<button onclick="cancelGame()" class="bg-white/20 hover:bg-white/30 text-white font-bold py-2 px-4 rounded-lg transition">' + t('home') + '</button>' +
                     '</div></div></div>';
             } else if (opponent && opponent.won) {
-                gameEndBanner = '<div class="fixed top-0 left-0 right-0 bg-gradient-to-r from-red-500 to-rose-600 text-white p-4 shadow-lg z-50">' +
+                gameEndBanner = '<div class="sticky top-0 bg-gradient-to-r from-red-500 to-rose-600 text-white p-4 shadow-lg z-50">' +
                     '<div class="max-w-2xl mx-auto text-center">' +
                     '<h2 class="text-2xl font-bold mb-1">' + t('youLost') + '</h2>' +
-                    '<p class="text-sm mb-3">' + opponent.name + ' ' + t('guessedYourWord') + '</p>' +
+                    '<p class="text-sm mb-3">' + esc(opponent.name) + ' ' + t('guessedYourWord') + '</p>' +
                     '<div class="flex justify-center gap-2">' +
                     '<button onclick="shareResult()" class="bg-white/20 hover:bg-white/30 text-white font-bold py-2 px-4 rounded-lg transition">' + t('share') + '</button>' +
                     '<button onclick="startRematch()" class="bg-white text-red-600 font-bold py-2 px-6 rounded-lg hover:bg-gray-100 transition">' + t('rematch') + '</button>' +
@@ -1858,14 +1998,14 @@
                 if (state.gameState.blitzMode) {
                     // In blitz mode, always show input
                     guessInputHtml = '<div class="mb-3"><div class="p-2 bg-orange-100 text-orange-800 rounded-lg text-center text-sm font-bold mb-2">⚡ Blitz Mode Active!</div><div class="flex gap-2">' +
-                        '<input type="text" id="currentGuess" placeholder="' + t('enterGuess') + '" value="' + state.currentGuess + '" maxlength="5" autocapitalize="characters" autocomplete="off" class="flex-1 px-4 py-3 border-2 border-gray-300 rounded-lg text-lg uppercase text-center focus:outline-none focus:border-purple-500">' +
+                        '<input type="text" id="currentGuess" placeholder="' + t('enterGuess') + '" value="' + esc(state.currentGuess) + '" maxlength="5" autocapitalize="characters" autocomplete="off" class="flex-1 min-w-0 px-4 py-3 border-2 border-gray-300 rounded-lg text-lg uppercase text-center focus:outline-none focus:border-purple-500">' +
                         '<button onclick="state.currentGuess = document.getElementById(\'currentGuess\').value; makeGuess()" class="bg-purple-500 hover:bg-purple-600 text-white font-bold py-3 px-6 rounded-lg transition">' + t('go') + '</button></div></div>';
                 } else {
                     var turnClass = isMyTurn ? 'bg-green-100 text-green-800' : 'bg-yellow-100 text-yellow-800';
-                    var turnMsg = isMyTurn ? t('yourTurn') : t('waitingFor') + ' ' + (opponent ? opponent.name : '') + '...';
+                    var turnMsg = isMyTurn ? t('yourTurn') : t('waitingFor') + ' ' + esc(opponent ? opponent.name : '') + '...';
                     if (isMyTurn) {
                         guessInputHtml = '<div class="mb-3"><div class="flex gap-2">' +
-                            '<input type="text" id="currentGuess" placeholder="' + t('enterGuess') + '" value="' + state.currentGuess + '" maxlength="5" autocapitalize="characters" autocomplete="off" class="flex-1 px-4 py-3 border-2 border-gray-300 rounded-lg text-lg uppercase text-center focus:outline-none focus:border-purple-500">' +
+                            '<input type="text" id="currentGuess" placeholder="' + t('enterGuess') + '" value="' + esc(state.currentGuess) + '" maxlength="5" autocapitalize="characters" autocomplete="off" class="flex-1 min-w-0 px-4 py-3 border-2 border-gray-300 rounded-lg text-lg uppercase text-center focus:outline-none focus:border-purple-500">' +
                             '<button onclick="state.currentGuess = document.getElementById(\'currentGuess\').value; makeGuess()" class="bg-purple-500 hover:bg-purple-600 text-white font-bold py-3 px-6 rounded-lg transition">' + t('go') + '</button></div></div>';
                     } else {
                         guessInputHtml = '<div class="mb-3 p-2 rounded-lg text-center text-sm font-semibold ' + turnClass + '">' + turnMsg + '</div>';
@@ -1879,10 +2019,10 @@
             var alphabetHint = generateHintsHtml('alphabet');
             var firstGuessHint = (myGuessCount === 1) ? generateHintsHtml('first_guess') : '';
 
-            app.innerHTML = gameEndBanner + '<div class="max-w-2xl mx-auto p-2' + (gameEndBanner ? ' pt-24' : '') + '"><div class="bg-white rounded-2xl shadow-2xl p-4 mb-2">' +
-                '<div class="flex items-center justify-between mb-3">' +
-                renderLogo() +
-                '<div class="flex items-center gap-2">' +
+            app.innerHTML = gameEndBanner + '<div class="max-w-2xl mx-auto p-2"><div class="bg-white rounded-2xl shadow-2xl p-4 mb-2">' +
+                '<div class="game-header' + (logoIsLong() ? ' logo-long' : '') + '">' +
+                renderLogo('game') +
+                '<div class="game-header-controls">' +
                 '<button onclick="toggleSound()" class="p-1 hover:bg-gray-100 rounded-lg" title="' + (state.soundEnabled ? 'Mute' : 'Unmute') + '">' +
                 (state.soundEnabled 
                     ? '<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path><path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path></svg>'
@@ -1890,13 +2030,13 @@
                 '</button>' +
                 '<button onclick="state.showStats = true; render()" class="p-1 hover:bg-gray-100 rounded-lg" title="Stats"><svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="20" x2="18" y2="10"></line><line x1="12" y1="20" x2="12" y2="4"></line><line x1="6" y1="20" x2="6" y2="14"></line></svg></button>' +
                 (!gameEndBanner ? '<button onclick="confirmQuit()" class="p-1 hover:bg-gray-100 rounded-lg" title="Quit"><svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg></button>' : '') +
-                '<div class="text-right"><div class="bg-gray-100 rounded px-2 py-1 text-xs font-bold">' + state.gameId + '</div>' +
-                '<div class="text-xs text-gray-500">vs ' + (opponent ? opponent.name : '...') + '</div>' +
-                (opponent && opponent.confirmedLetters ? '<div class="text-xs text-green-600 font-semibold">🎯 ' + (opponent.confirmedLetters.length || 0) + '/5</div>' : '') +
+                '<div class="game-header-info"><div class="bg-gray-100 rounded px-2 py-1 text-xs font-bold">' + esc(state.gameId) + '</div>' +
+                '<div class="text-xs text-gray-500">vs ' + esc(opponent ? opponent.name : '...') + '</div>' +
+                (opponent && opponent.confirmedLetters ? '<div class="text-xs text-green-600 font-semibold">🎯 ' + (Number(opponent.confirmedLetters.length) || 0) + '/5</div>' : '') +
                 '</div></div></div>' +
                 (state.gameState.started && !myPlayer.won && !(opponent && opponent.won) && !state.gameState.blitzMode ?
                     (state.gameState.blitzModeRequestedBy === state.playerId ?
-                        '<div class="mb-3 flex justify-center"><div class="flex items-center gap-1 bg-orange-100 text-orange-800 font-semibold py-1 px-3 rounded-lg text-xs"><svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg><span>Waiting for ' + (opponent ? opponent.name : 'opponent') + ' to accept...</span></div></div>' :
+                        '<div class="mb-3 flex justify-center"><div class="flex items-center gap-1 bg-orange-100 text-orange-800 font-semibold py-1 px-3 rounded-lg text-xs"><svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg><span>Waiting for ' + esc(opponent ? opponent.name : 'opponent') + ' to accept...</span></div></div>' :
                         (!state.gameState.blitzModeRequestedBy ? '<div class="mb-3 flex justify-center"><button onclick="requestBlitzMode()" class="flex items-center gap-1 bg-orange-500 hover:bg-orange-600 text-white font-bold py-1 px-3 rounded-lg text-xs transition" title="Request Blitz Mode"><svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg><span>Blitz Mode</span></button></div>' : '')) : '') +
                 goalHint +
                 circleSection +
@@ -1905,7 +2045,7 @@
                 '<div class="flex flex-wrap gap-1" id="alphabet">' + alphabetHtml + '</div></div>' +
                 guessInputHtml +
                 firstGuessHint +
-                (state.message ? '<div class="mb-2 p-2 bg-purple-100 text-purple-800 rounded-lg text-center text-sm">' + state.message + '</div>' : '') +
+                (state.message ? '<div class="mb-2 p-2 bg-purple-100 text-purple-800 rounded-lg text-center text-sm">' + esc(state.message) + '</div>' : '') +
                 '<div class="border-t pt-3"><div class="text-xs text-gray-600 mb-2 font-semibold">' + t('yourGuesses') + '</div>' +
                 '<div class="space-y-1 max-h-72 overflow-y-auto">' + guessesHtml + '</div></div></div>' +
                 gameEndContent + '<p class="text-gray-500 text-xs text-center mt-2">Copyright 2026 5letters.fun</p></div>' + modals;
