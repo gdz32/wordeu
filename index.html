@@ -297,6 +297,7 @@
 
         // Language files (strings, alphabet, word list) ship with the app in lang/
         var langCache = {};
+        var langFailed = false;
         function loadLanguage(lang) {
             if (langCache[lang]) return Promise.resolve(langCache[lang]);
             return fetch('lang/' + lang + '.json').then(function(r) {
@@ -311,12 +312,13 @@
             loadLanguage(lang).then(function(data) {
                 if (currentLang !== lang) return; // switched again meanwhile
                 langData = data;
+                langFailed = false;
                 // Cache word list for offline support
                 if (data.words) saveWordList(lang, data.words);
                 render();
             }).catch(function() {
                 // Unknown language (e.g. a mistyped ?lang=) falls back to English
-                if (lang !== 'en') switchLanguage('en'); else render();
+                if (lang !== 'en') switchLanguage('en'); else { langFailed = true; render(); }
             });
         }
 
@@ -1485,6 +1487,17 @@
 
         function render() {
             var app = document.getElementById('app');
+            // Nothing can be drawn until the language file is in: every label
+            // comes from it. Drawing early flashed raw keys, and the redraw that
+            // followed wiped anything already typed.
+            if (!langData) {
+                if (langFailed) {
+                    app.innerHTML = '<div class="min-h-screen flex items-center justify-center p-6 text-center text-gray-700">' +
+                        '<div><p class="mb-4">5letters could not load. Check your connection.</p>' +
+                        '<button onclick="location.reload()" class="bg-purple-500 text-white font-bold py-2 px-6 rounded-lg">Try again</button></div></div>';
+                }
+                return;
+            }
             var modals = '';
             
             if (state.showInstructions) {
