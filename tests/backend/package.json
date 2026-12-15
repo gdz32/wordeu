@@ -1,0 +1,15 @@
+{
+  "name": "5letters-backend-tests",
+  "private": true,
+  "description": "Runs the Supabase migration against a local Postgres and plays games against it",
+  "scripts": {
+    "api": "node api.test.js",
+    "e2e": "node e2e.js"
+  },
+  "devDependencies": {
+    "@supabase/supabase-js": "2.120.0",
+    "jsonwebtoken": "^9.0.2",
+    "pg": "^8.13.0",
+    "playwright": "^1.49.0"
+  }
+}
