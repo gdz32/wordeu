@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <title>5letters - Word Guessing Game</title>
     <meta name="description" content="Challenge friends to guess your secret 5-letter word! A fun two-player word guessing game.">
     <meta property="og:title" content="5letters - Word Guessing Game">
@@ -15,14 +15,41 @@
     <link rel="icon" type="image/svg+xml" href="favicon.svg">
     <link rel="icon" type="image/png" sizes="32x32" href="favicon-32x32.png">
     <link rel="icon" type="image/png" sizes="16x16" href="favicon-16x16.png">
-    <link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png">
-    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="apple-touch-icon" sizes="180x180" href="assets/icons/apple-touch-icon.png">
+    <link rel="manifest" href="manifest.webmanifest">
+    <meta name="theme-color" content="#1f2937">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="5letters">
+    <link rel="stylesheet" href="assets/app.css">
     <script src="vendor/supabase.js"></script>
     <script src="config.js"></script>
     <script src="backend.js"></script>
-    <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@700&display=swap" rel="stylesheet">
     <style>
+        @font-face {
+            font-family: 'Playfair Display';
+            font-weight: 700;
+            font-display: swap;
+            src: url('assets/fonts/playfair-display-latin-700-normal.woff2') format('woff2');
+        }
         .logo-font { font-family: 'Playfair Display', serif; }
+        /* Feel like an app: no grey flash or double-tap zoom on taps, no
+           rubber-band scroll dragging the whole page */
+        html { -webkit-tap-highlight-color: transparent; -webkit-text-size-adjust: 100%; }
+        body { overscroll-behavior-y: none; }
+        button { touch-action: manipulation; -webkit-user-select: none; user-select: none; }
+        /* Keep clear of the notch, rounded corners and home bar */
+        #app {
+            padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+        }
+        #app > .min-h-screen { min-height: calc(100vh - env(safe-area-inset-top) - env(safe-area-inset-bottom)); }
+        /* Banners pinned to the top run up behind the notch; their text does not */
+        #banner > div { padding-top: calc(1rem + env(safe-area-inset-top)); }
+        #app > .sticky.top-0 {
+            margin-top: calc(-1 * env(safe-area-inset-top));
+            padding-top: calc(1rem + env(safe-area-inset-top));
+        }
         /* Logo: every dimension derives from --box (one letter tile's width).
            --units is set inline by renderLogo(): the logo's total width in tiles
            (circle + letters + gaps), so the logo can be sized to the space it has
@@ -200,6 +227,18 @@
         }
         
         function haptic(type) {
+            // Inside the store app use the phone's own haptics (iPhones ignore
+            // navigator.vibrate)
+            var h = window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform() &&
+                window.Capacitor.Plugins && window.Capacitor.Plugins.Haptics;
+            if (h) {
+                try {
+                    if (type === 'error') h.notification({ type: 'ERROR' });
+                    else if (type === 'success') h.notification({ type: 'SUCCESS' });
+                    else h.impact({ style: type === 'heavy' ? 'HEAVY' : type === 'medium' ? 'MEDIUM' : 'LIGHT' });
+                } catch (e) {}
+                return;
+            }
             if (navigator.vibrate) {
                 if (type === 'light') navigator.vibrate(10);
                 else if (type === 'medium') navigator.vibrate(25);
@@ -797,18 +836,38 @@
                 });
         }
 
+        // True inside the iOS/Android app (Capacitor), false on the website
+        function isNativeApp() {
+            return !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
+        }
+        function nativePlugin(name) {
+            return isNativeApp() && window.Capacitor.Plugins ? window.Capacitor.Plugins[name] : null;
+        }
+
+        // The link a friend opens to join. Inside the store app the page's own
+        // address is not a web address, so use the public site.
+        function gameLink() {
+            var base = isNativeApp() ? (APP_CONFIG.publicUrl || 'https://www.5letters.fun/') : window.location.origin + window.location.pathname;
+            return base + '?game=' + state.gameId + '&lang=' + currentLang;
+        }
+
+        // Opens the share sheet. Resolves false if there isn't one, so the
+        // caller can copy to the clipboard instead.
+        function shareText(text) {
+            var plugin = nativePlugin('Share');
+            if (plugin) return plugin.share({ text: text }).then(function() { return true; }, function() { return true; });
+            // Cancelling the sheet counts as handled; a real failure does not
+            if (navigator.share) return navigator.share({ text: text }).then(function() { return true; },
+                function(err) { return !!(err && err.name === 'AbortError'); });
+            return Promise.resolve(false);
+        }
+
         function shareGame(url) {
             var text = 'Join my 5letters game! ' + url;
-            if (navigator.share) {
-                navigator.share({ text: text })
-                .then(function() { state.showShareModal = false; render(); })
-                .catch(function(err) { 
-                    // If share fails or cancelled, fall back to clipboard
-                    copyToClipboard(url);
-                });
-            } else {
-                copyToClipboard(url);
-            }
+            shareText(text).then(function(shared) {
+                if (shared) { state.showShareModal = false; render(); }
+                else copyToClipboard(url); // no share sheet here: copy the link instead
+            });
         }
 
         function copyToClipboard(text) {
@@ -1467,19 +1526,16 @@
 
             var text = header + '\n\n' + guessGrid + '\nhttps://5letters.fun';
             
-            if (navigator.share) {
-                // On mobile, use share API with just text (URL in text already)
-                navigator.share({ text: text })
-                    .catch(function(e) { console.log('Share cancelled'); });
-            } else {
-                // On desktop, copy to clipboard
+            shareText(text).then(function(shared) {
+                if (shared) return;
+                // No share sheet (desktop): copy to clipboard
                 navigator.clipboard.writeText(text).then(function() {
                     state.message = 'Result copied to clipboard!';
                     render();
                 }).catch(function() {
                     prompt('Copy this to share:', text);
                 });
-            }
+            });
         }
 
         function toggleLetterState(letter, longPress) {
@@ -1536,7 +1592,7 @@
             // followed wiped anything already typed.
             if (!langData) {
                 if (langFailed) {
-                    app.innerHTML = '<div class="min-h-screen flex items-center justify-center p-6 text-center text-gray-700">' +
+                    app.innerHTML = '<div class="min-h-screen flex items-center justify-center p-6 text-center text-gray-200">' +
                         '<div><p class="mb-4">5letters could not load. Check your connection.</p>' +
                         '<button onclick="location.reload()" class="bg-purple-500 text-white font-bold py-2 px-6 rounded-lg">Try again</button></div></div>';
                 }
@@ -1808,7 +1864,7 @@
                 }
                 var shareModal = '';
                 if (state.showShareModal) {
-                    var gameUrl = window.location.origin + window.location.pathname + '?game=' + state.gameId + '&lang=' + currentLang;
+                    var gameUrl = gameLink();
                     shareModal = '<div class="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-50">' +
                         '<div class="bg-white rounded-2xl shadow-2xl p-6 max-w-sm w-full">' +
                         '<h3 class="text-xl font-bold text-gray-800 mb-2">' + t('gameCreated') + '</h3>' +
@@ -1848,7 +1904,7 @@
             if (!myPlayer.wordSet) {
                 var opponent = Object.values(state.gameState.players).find(function(p) { return p !== myPlayer; });
                 var playerCount = Object.keys(state.gameState.players).length;
-                var gameUrl = window.location.origin + window.location.pathname + '?game=' + state.gameId + '&lang=' + currentLang;
+                var gameUrl = gameLink();
                 var statusHtml = '';
                 if (playerCount === 1) {
                     statusHtml = '<div class="mt-4 p-4 bg-yellow-100 text-yellow-800 rounded-lg text-center">' +
@@ -2062,6 +2118,13 @@
 
         // Log page view once on load
         logEvent('page_view');
+
+        // Offline support on the website. The store apps carry their own files.
+        if ('serviceWorker' in navigator && !isNativeApp() && /^https?:$/.test(location.protocol)) {
+            window.addEventListener('load', function() {
+                navigator.serviceWorker.register('sw.js').catch(function() {});
+            });
+        }
         
         render();
     </script>
