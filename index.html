@@ -17,8 +17,9 @@
     <link rel="icon" type="image/png" sizes="16x16" href="favicon-16x16.png">
     <link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png">
     <script src="https://cdn.tailwindcss.com"></script>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/firebase/10.7.1/firebase-app-compat.min.js"></script>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/firebase/10.7.1/firebase-database-compat.min.js"></script>
+    <script src="vendor/supabase.js"></script>
+    <script src="config.js"></script>
+    <script src="backend.js"></script>
     <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@700&display=swap" rel="stylesheet">
     <style>
         .logo-font { font-family: 'Playfair Display', serif; }
@@ -221,23 +222,11 @@
             setTimeout(function() { container.innerHTML = ''; }, 2000);
         }
 
-        var fbConfig = {
-            apiKey: "AIzaSyA9SGAh5bXJyNNs7LD9Jd8kFkRW4JRv6gI",
-            authDomain: "wordeu-742d5.firebaseapp.com",
-            databaseURL: "https://wordeu-742d5-default-rtdb.europe-west1.firebasedatabase.app",
-            projectId: "wordeu-742d5",
-            storageBucket: "wordeu-742d5.firebasestorage.app",
-            messagingSenderId: "391013275080",
-            appId: "1:391013275080:web:51d96cabffbc1527521cfd"
-        };
-        firebase.initializeApp(fbConfig);
-        var database = firebase.database();
-
         // ========== LANGUAGE SYSTEM ==========
         var currentLang = localStorage.getItem('5letters_lang') || (navigator.language.startsWith('de') ? 'de' : navigator.language.startsWith('fr') ? 'fr' : 'en');
         var langData = null;
         
-        // Strings the code needs that may not be in the Firebase language data yet
+        // Strings the code needs before (or without) the language file
         var FALLBACK_UI = {
             en: { alphabetHint: 'Alphabet (Click: exclude, Long press: include)', enterGameCode: 'Enter Game Code' },
             de: { alphabetHint: 'Alphabet (Klick: ausschließen, Lang drücken: merken)', enterGameCode: 'Spielcode eingeben' },
@@ -258,8 +247,8 @@
                 .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
         }
 
-        // Game codes are letters and digits only; they end up in URLs, database
-        // paths and inline handlers, so strip everything else.
+        // Game codes are letters and digits only; they end up in URLs, server calls
+        // and inline handlers, so strip everything else.
         function cleanGameId(id) {
             return String(id || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 12);
         }
@@ -306,43 +295,38 @@
             return html;
         }
 
+        // Language files (strings, alphabet, word list) ship with the app in lang/
+        var langCache = {};
+        function loadLanguage(lang) {
+            if (langCache[lang]) return Promise.resolve(langCache[lang]);
+            return fetch('lang/' + lang + '.json').then(function(r) {
+                if (!r.ok) throw new Error('No language file for ' + lang);
+                return r.json();
+            }).then(function(data) { langCache[lang] = data; return data; });
+        }
+
         function switchLanguage(lang) {
             currentLang = lang;
             localStorage.setItem('5letters_lang', lang);
-            database.ref('languages/' + lang).once('value').then(function(snap) {
-                if (snap.exists()) {
-                    langData = snap.val();
-                    // Cache word list for offline support
-                    if (langData.words) {
-                        saveWordList(lang, langData.words);
-                    }
-                }
+            loadLanguage(lang).then(function(data) {
+                if (currentLang !== lang) return; // switched again meanwhile
+                langData = data;
+                // Cache word list for offline support
+                if (data.words) saveWordList(lang, data.words);
                 render();
+            }).catch(function() {
+                // Unknown language (e.g. a mistyped ?lang=) falls back to English
+                if (lang !== 'en') switchLanguage('en'); else render();
             });
         }
 
         // Load language on startup
-        database.ref('languages/' + currentLang).once('value').then(function(snap) {
-            if (snap.exists()) {
-                langData = snap.val();
-                // Cache word list for offline support
-                if (langData.words) {
-                    saveWordList(currentLang, langData.words);
-                }
-            }
-            render();
-        }).catch(function() { render(); });
+        switchLanguage(currentLang);
 
         var savedId = localStorage.getItem('visitorId');
         var newId = Math.random().toString(36).substr(2, 9);
         var visitorId = savedId ? savedId : newId;
         localStorage.setItem('visitorId', visitorId);
-
-        var sessionPlayerId = sessionStorage.getItem('playerId');
-        if (!sessionPlayerId) {
-            sessionPlayerId = Math.random().toString(36).substr(2, 9);
-            sessionStorage.setItem('playerId', sessionPlayerId);
-        }
 
         function loadStats() {
             var stats = localStorage.getItem('wordoStats_' + visitorId);
@@ -490,17 +474,20 @@
 
         // Analytics logging
         function logEvent(eventName, data) {
+            try { Backend.logEvent(eventName, data); } catch (e) { /* analytics must never break the game */ }
+        }
+
+        // Two-player results are recorded once per game, per device
+        function isResultRecorded(gameId) {
+            try { return (JSON.parse(localStorage.getItem('wordoRecorded_' + visitorId)) || []).indexOf(gameId) !== -1; }
+            catch (e) { return false; }
+        }
+        function markResultRecorded(gameId) {
             try {
-                database.ref('analytics/' + eventName).push({
-                    timestamp: Date.now(),
-                    visitorId: visitorId,
-                    data: data || null
-                }).catch(function(error) {
-                    // Silently fail if analytics permissions not configured
-                });
-            } catch (e) {
-                // Silently fail if database not available
-            }
+                var ids = JSON.parse(localStorage.getItem('wordoRecorded_' + visitorId)) || [];
+                ids.unshift(gameId);
+                localStorage.setItem('wordoRecorded_' + visitorId, JSON.stringify(ids.slice(0, 50)));
+            } catch (e) {}
         }
 
         // Generate contextual hints HTML for new players
@@ -560,7 +547,7 @@
         }
 
         var state = {
-            playerId: sessionPlayerId,
+            playerId: null, // set once signed in to the game server (see withPlayer)
             visitorId: visitorId,
             playerName: loadPlayerName(),
             gameId: '',
@@ -854,30 +841,38 @@
             state.singlePlayer = loadSoloGame();
         }
 
+        // Signs in to the game server if needed and remembers who we are
+        function withPlayer() {
+            return Backend.ready().then(function(id) { state.playerId = id; return id; });
+        }
+
+        function showBackendError(error) {
+            state.message = (error && error.message) || 'Something went wrong';
+            render();
+        }
+
         function tryRejoinActiveGame() {
             var activeGame = loadActiveGame();
-            if (activeGame && !state.gameId) {
-                // Check if the game still exists and is not finished
-                database.ref('games/' + activeGame.gameId).once('value').then(function(snapshot) {
-                    if (snapshot.exists()) {
-                        var game = snapshot.val();
-                        var myPlayer = game.players[activeGame.playerId];
-                        // Only rejoin if game exists, we're in it, and it's not over
-                        if (myPlayer && !game.gameOver) {
-                            state.gameId = activeGame.gameId;
-                            state.playerId = activeGame.playerId;
-                            sessionStorage.setItem('playerId', activeGame.playerId);
-                            state.lastOpponentGuessCount = 0;
-                            listenToGame(activeGame.gameId);
-                            window.history.pushState({}, '', '?game=' + activeGame.gameId);
-                        } else {
-                            clearActiveGame();
-                        }
-                    } else {
-                        clearActiveGame();
-                    }
-                });
-            }
+            if (!activeGame || !Backend.configured()) return;
+            // A refresh mid-game leaves the game's own code in the URL; an invite
+            // link to a different game takes priority over the saved one.
+            var urlGameId = state.gameId;
+            if (urlGameId && urlGameId !== activeGame.gameId) return;
+            withPlayer().then(function() {
+                return Backend.fetchGame(activeGame.gameId);
+            }).then(function(game) {
+                if (state.gameId !== urlGameId || state.gameState || state.singlePlayer) return; // the player has moved on meanwhile
+                // Only rejoin if the game exists, we're in it, and it's not over
+                if (game && game.member && !game.gameOver) {
+                    state.message = '';
+                    state.gameId = game.id;
+                    state.lastOpponentGuessCount = 0;
+                    listenToGame(game.id);
+                    window.history.pushState({}, '', '?game=' + game.id);
+                } else {
+                    clearActiveGame();
+                }
+            }).catch(function() { /* offline: leave it so the next visit can try again */ });
         }
         tryRejoinActiveGame();
 
@@ -936,13 +931,9 @@
         function createGame() {
             if (!state.playerName.trim()) { state.message = 'Please enter your name'; render(); return; }
             savePlayerName(state.playerName);
-            var gameId = Math.random().toString(36).substr(2, 6).toUpperCase();
-            var gameData = { players: {}, currentTurn: null, started: false, createdAt: Date.now(), gameOver: false, blitzMode: false, blitzModeRequestedBy: null, blitzModeAcceptedBy: [] };
-            gameData.players[state.playerId] = {
-                name: state.playerName, visitorId: state.visitorId, word: '', wordSet: false,
-                guesses: [], letterStates: {}, confirmedLetters: [], won: false, statsRecorded: false
-            };
-            database.ref('games/' + gameId).set(gameData).then(function() {
+            withPlayer().then(function() {
+                return Backend.createGame(state.playerName, currentLang);
+            }).then(function(gameId) {
                 state.gameId = gameId;
                 state.showShareModal = true;
                 state.message = '';
@@ -961,30 +952,17 @@
             state.gameId = cleanGameId(state.gameId);
             var gameId = state.gameId;
             if (!gameId) { state.message = 'Game not found'; render(); return; }
-            database.ref('games/' + gameId).once('value').then(function(snapshot) {
-                if (!snapshot.exists()) { state.message = 'Game not found'; render(); return; }
-                var game = snapshot.val();
-                if (game.players[state.playerId]) {
-                    state.message = 'Rejoined game';
-                    state.lastOpponentGuessCount = 0;
-                    saveActiveGame(gameId, state.playerId);
-                    listenToGame(gameId);
-                    render();
-                    return;
-                }
-                if (Object.keys(game.players).length >= 2) { state.message = 'Game is full'; render(); return; }
-                database.ref('games/' + gameId + '/players/' + state.playerId).set({
-                    name: state.playerName, visitorId: state.visitorId, word: '', wordSet: false,
-                    guesses: [], letterStates: {}, confirmedLetters: [], won: false, statsRecorded: false
-                }).then(function() {
-                    state.message = 'Joined game! Choose your secret word.';
-                    state.lastOpponentGuessCount = 0;
-                    saveActiveGame(gameId, state.playerId);
-                    listenToGame(gameId);
-                    logEvent('game_joined', { mode: 'multiplayer' });
-                    render();
-                }).catch(function(error) { state.message = 'Error joining game: ' + error.message; render(); });
-            }).catch(function(error) { state.message = 'Error finding game: ' + error.message; render(); });
+            withPlayer().then(function() {
+                return Backend.joinGame(gameId, state.playerName);
+            }).then(function(result) {
+                var rejoined = result === 'rejoined';
+                state.message = rejoined ? 'Rejoined game' : 'Joined game! Choose your secret word.';
+                state.lastOpponentGuessCount = 0;
+                saveActiveGame(gameId, state.playerId);
+                listenToGame(gameId);
+                if (!rejoined) logEvent('game_joined', { mode: 'multiplayer' });
+                render();
+            }).catch(showBackendError); // "Game not found", "Game is full", or a connection problem
         }
 
         var prevGameState = null;
@@ -1031,66 +1009,63 @@
         }
         
         function listenToGame(gameId) {
-            database.ref('games/' + gameId).on('value', function(snapshot) {
-                if (snapshot.exists()) {
-                    var newGameState = snapshot.val();
-                    var skipRender = shouldSkipRender(prevGameState, newGameState);
-                    
-                    prevGameState = JSON.parse(JSON.stringify(newGameState)); // Deep copy for next comparison
-                    state.gameState = newGameState;
-                    var myPlayer = state.gameState.players[state.playerId];
-                    if (myPlayer) state.confirmedLetters = myPlayer.confirmedLetters || [];
-                    
-                    var opponentId = Object.keys(state.gameState.players).find(function(id) { return id !== state.playerId; });
-                    if (opponentId && state.gameState.players[opponentId]) {
-                        var opponent = state.gameState.players[opponentId];
-                        var opponentGuesses = opponent.guesses || [];
-                        if (opponentGuesses.length > state.lastOpponentGuessCount && state.lastOpponentGuessCount > 0) {
-                            var latestGuess = opponentGuesses[opponentGuesses.length - 1];
-                            if (myPlayer && myPlayer.word) showOpponentGuessBanner(latestGuess.word, latestGuess.matches, opponent.name, myPlayer.word);
-                        }
-                        state.lastOpponentGuessCount = opponentGuesses.length;
-                    }
-                    
-                    if (myPlayer && !myPlayer.statsRecorded) {
-                        var opponent = opponentId ? state.gameState.players[opponentId] : null;
-                        if (myPlayer.won) {
-                            updateStats(true, myPlayer.guesses.length);
-                            var gameRecord = {
-                                date: Date.now(),
-                                opponent: opponent ? opponent.name : 'Unknown',
-                                won: true,
-                                guesses: myPlayer.guesses.length,
-                                myWord: myPlayer.word,
-                                theirWord: opponent ? opponent.word : '',
-                                guessData: myPlayer.guesses.slice(-3)
-                            };
-                            saveGameToHistory(gameRecord);
-                            state.lastGameResult = gameRecord;
-                            logEvent('game_completed', { mode: 'multiplayer', won: true, guesses: myPlayer.guesses.length });
-                            database.ref('games/' + gameId + '/players/' + state.playerId + '/statsRecorded').set(true);
-                        } else if (opponentId && state.gameState.players[opponentId].won) {
-                            updateStats(false, 0);
-                            var gameRecord = {
-                                date: Date.now(),
-                                opponent: opponent ? opponent.name : 'Unknown',
-                                won: false,
-                                guesses: myPlayer.guesses ? myPlayer.guesses.length : 0,
-                                myWord: myPlayer.word,
-                                theirWord: opponent ? opponent.word : '',
-                                guessData: myPlayer.guesses ? myPlayer.guesses.slice(-3) : []
-                            };
-                            saveGameToHistory(gameRecord);
-                            state.lastGameResult = gameRecord;
-                            logEvent('game_completed', { mode: 'multiplayer', won: false, guesses: myPlayer.guesses ? myPlayer.guesses.length : 0 });
-                            playSound('lose'); haptic('heavy');
-                            database.ref('games/' + gameId + '/players/' + state.playerId + '/statsRecorded').set(true);
-                        }
-                    }
-                    
-                    if (!skipRender) render();
+            prevGameState = null;
+            Backend.watch(gameId, function(game) { onGameState(gameId, game); });
+        }
+
+        function onGameState(gameId, newGameState) {
+            if (state.gameId !== gameId) return;
+            if (!newGameState || !newGameState.member || !newGameState.players) return;
+
+            // Letter notes that are still on their way to the server win over
+            // what the server last knew, so a tap never appears to undo itself.
+            var oldMe = state.gameState && state.gameState.players && state.gameState.players[state.playerId];
+            var newMe = newGameState.players[state.playerId];
+            if (notesSaving && oldMe && newMe) {
+                newMe.letterStates = oldMe.letterStates;
+                newMe.confirmedLetters = oldMe.confirmedLetters;
+            }
+
+            var firstLook = !prevGameState; // just opened or rejoined: nothing here is news
+            var skipRender = shouldSkipRender(prevGameState, newGameState);
+
+            prevGameState = JSON.parse(JSON.stringify(newGameState)); // Deep copy for next comparison
+            state.gameState = newGameState;
+            var myPlayer = state.gameState.players[state.playerId];
+            if (myPlayer) state.confirmedLetters = myPlayer.confirmedLetters || [];
+
+            var opponentId = Object.keys(state.gameState.players).find(function(id) { return id !== state.playerId; });
+            var opponent = opponentId ? state.gameState.players[opponentId] : null;
+            if (opponent) {
+                var opponentGuesses = opponent.guesses || [];
+                if (!firstLook && opponentGuesses.length > state.lastOpponentGuessCount) {
+                    var latestGuess = opponentGuesses[opponentGuesses.length - 1];
+                    if (myPlayer && myPlayer.word) showOpponentGuessBanner(latestGuess.word, latestGuess.matches, opponent.name, myPlayer.word);
                 }
-            });
+                state.lastOpponentGuessCount = opponentGuesses.length;
+            }
+
+            if (myPlayer && state.gameState.gameOver && !isResultRecorded(gameId)) {
+                var won = !!myPlayer.won;
+                var guessCount = myPlayer.guesses ? myPlayer.guesses.length : 0;
+                markResultRecorded(gameId);
+                updateStats(won, won ? guessCount : 0);
+                var gameRecord = {
+                    date: Date.now(),
+                    opponent: opponent ? opponent.name : 'Unknown',
+                    won: won,
+                    guesses: guessCount,
+                    myWord: myPlayer.word,
+                    theirWord: opponent ? opponent.word : '',
+                    guessData: (myPlayer.guesses || []).slice(-3)
+                };
+                saveGameToHistory(gameRecord);
+                state.lastGameResult = gameRecord;
+                logEvent('game_completed', { mode: 'multiplayer', won: won, guesses: guessCount });
+                if (!won) { playSound('lose'); haptic('heavy'); }
+            }
+
+            if (!skipRender) render();
         }
 
         function setSecretWord() {
@@ -1098,61 +1073,47 @@
             if (word.length !== 5) { state.message = t('wordMustBe5'); playSound('error'); haptic('error'); render(); return; }
             if (!hasUniqueLetters(word)) { state.message = t('uniqueLetters'); playSound('error'); haptic('error'); render(); return; }
             state.message = '';
+            var gameId = state.gameId;
             checkWord(word).then(function(isValid) {
                 if (!isValid) { state.message = t('notValidWord'); playSound('error'); haptic('error'); render(); return; }
-                playSound('success'); haptic('success');
-                database.ref('games/' + state.gameId + '/players/' + state.playerId).update({ word: word, wordSet: true }).then(function() {
-                    database.ref('games/' + state.gameId).once('value').then(function(snapshot) {
-                        var game = snapshot.val();
-                        var playerCount = Object.keys(game.players).length;
-                        var allWordsSet = Object.values(game.players).every(function(p) { return p.wordSet; });
-                        if (playerCount === 2 && allWordsSet && !game.started) {
-                            var firstPlayer = Object.keys(game.players)[0];
-                            database.ref('games/' + state.gameId).update({ started: true, currentTurn: firstPlayer });
-                        }
-                    });
+                // The server keeps the word to itself and starts the game once both are in
+                return Backend.setWord(gameId, word).then(function() {
+                    playSound('success'); haptic('success');
                     state.myWord = '';
                     state.message = 'Word set! Waiting for game to start...';
                     render();
-                }).catch(function(error) { state.message = 'Error setting word: ' + error.message; render(); });
-            });
+                    Backend.refresh();
+                });
+            }).catch(function(error) { state.message = 'Error setting word: ' + error.message; render(); });
         }
 
+        var guessPending = false;
         function makeGuess() {
             var guess = sanitizeWord(state.currentGuess);
             if (guess.length !== 5) { state.message = t('guessMustBe5'); playSound('error'); haptic('error'); render(); return; }
             if (!hasUniqueLetters(guess)) { state.message = t('uniqueLetters'); playSound('error'); haptic('error'); render(); return; }
+            if (guessPending) return;
             state.message = '';
+            var gameId = state.gameId;
+            guessPending = true;
             checkWord(guess).then(function(isValid) {
                 if (!isValid) { state.message = t('notValidWord'); playSound('error'); haptic('error'); render(); return; }
                 var opponentId = Object.keys(state.gameState.players).find(function(id) { return id !== state.playerId; });
                 if (!opponentId || !state.gameState.players[opponentId].wordSet) { state.message = 'Waiting for opponent'; render(); return; }
-                var opponentWord = state.gameState.players[opponentId].word;
-                var matchCount = 0;
-                for (var i = 0; i < guess.length; i++) { if (opponentWord.indexOf(guess[i]) !== -1) matchCount++; }
-                var isWin = guess === opponentWord;
-                var newGuess = { word: guess, matches: matchCount, timestamp: Date.now() };
-                var myGuesses = state.gameState.players[state.playerId].guesses || [];
-                myGuesses.push(newGuess);
-                var updates = {};
-                updates['games/' + state.gameId + '/players/' + state.playerId + '/guesses'] = myGuesses;
-                if (isWin) {
-                    updates['games/' + state.gameId + '/players/' + state.playerId + '/won'] = true;
-                    updates['games/' + state.gameId + '/gameOver'] = true;
-                    state.message = '🎉 You won!';
-                    playSound('win'); haptic('success'); showConfetti();
-                } else {
-                    // Only switch turns if not in blitz mode
-                    if (!state.gameState.blitzMode) {
-                        updates['games/' + state.gameId + '/currentTurn'] = opponentId;
-                    }
-                    if (matchCount > 0) { playSound('match'); haptic('medium'); }
+                // Scoring happens on the server: it knows the opponent's word, this browser does not
+                return Backend.guess(gameId, guess).then(function(result) {
+                    state.currentGuess = '';
+                    if (result.won) {
+                        state.message = '🎉 You won!';
+                        playSound('win'); haptic('success'); showConfetti();
+                    } else if (result.matches > 0) { playSound('match'); haptic('medium'); }
                     else { playSound('click'); haptic('light'); }
-                }
-                database.ref().update(updates).catch(function(error) { state.message = 'Error: ' + error.message; render(); });
-                state.currentGuess = '';
-                render();
-            });
+                    render();
+                    Backend.refresh();
+                });
+            }).catch(function(error) {
+                state.message = 'Error: ' + error.message; render();
+            }).then(function() { guessPending = false; });
         }
 
         function requestBlitzMode() {
@@ -1160,102 +1121,38 @@
             var opponentId = Object.keys(state.gameState.players).find(function(id) { return id !== state.playerId; });
             if (!opponentId) { return; }
 
-            database.ref('games/' + state.gameId).update({
-                blitzModeRequestedBy: state.playerId
-            });
+            Backend.requestBlitz(state.gameId).then(Backend.refresh).catch(showBackendError);
             playSound('click'); haptic('light');
         }
 
         function acceptBlitzMode() {
             if (!state.gameState) { return; }
-            var acceptedBy = state.gameState.blitzModeAcceptedBy || [];
-            acceptedBy.push(state.playerId);
-
-            database.ref('games/' + state.gameId).update({
-                blitzModeAcceptedBy: acceptedBy,
-                blitzMode: true,
-                blitzModeRequestedBy: null
-            });
+            Backend.respondBlitz(state.gameId, true).then(Backend.refresh).catch(showBackendError);
             playSound('match'); haptic('success');
         }
 
         function declineBlitzMode() {
             if (!state.gameState) { return; }
-
-            database.ref('games/' + state.gameId).update({
-                blitzModeRequestedBy: null
-            });
+            Backend.respondBlitz(state.gameId, false).then(Backend.refresh).catch(showBackendError);
             playSound('error'); haptic('light');
         }
 
+        var rematchPending = false;
         function startRematch() {
-            // Get current game info for rematch
+            if (rematchPending || !state.gameState) return;
             var currentGameId = state.gameId;
-            var opponentId = state.gameState ? Object.keys(state.gameState.players).find(function(id) { return id !== state.playerId; }) : null;
+            var myPlayer = state.gameState.players[state.playerId];
+            var opponentId = Object.keys(state.gameState.players).find(function(id) { return id !== state.playerId; });
             var opponentName = opponentId && state.gameState.players[opponentId] ? state.gameState.players[opponentId].name : null;
-            
-            // Check if there's already a rematch game created by opponent
-            if (state.gameState && state.gameState.rematchGameId) {
-                // Join the existing rematch game
-                var rematchId = cleanGameId(state.gameState.rematchGameId);
-                database.ref('games/' + state.gameId).off('value');
-                clearActiveGame();
-                state.gameState = null;
-                state.myWord = '';
-                state.currentGuess = '';
-                state.message = '';
-                state.confirmedLetters = [];
-                state.lastOpponentGuessCount = 0;
-                state.lastGameResult = null;
-                state.gameId = rematchId;
-                
-                // Join the rematch game
-                database.ref('games/' + rematchId).once('value').then(function(snapshot) {
-                    if (snapshot.exists()) {
-                        var game = snapshot.val();
-                        if (!game.players[state.playerId]) {
-                            // Add ourselves to the rematch game
-                            database.ref('games/' + rematchId + '/players/' + state.playerId).set({
-                                name: state.playerName, visitorId: state.visitorId, word: '', wordSet: false,
-                                guesses: [], letterStates: {}, confirmedLetters: [], won: false, statsRecorded: false
-                            }).then(function() {
-                                saveActiveGame(rematchId, state.playerId);
-                                listenToGame(rematchId);
-                                window.history.pushState({}, '', '?game=' + rematchId);
-                            });
-                        } else {
-                            // Already in game, just listen
-                            saveActiveGame(rematchId, state.playerId);
-                            listenToGame(rematchId);
-                            window.history.pushState({}, '', '?game=' + rematchId);
-                        }
-                    }
-                });
-                return;
-            }
-            
-            // Create new rematch game and store ID in old game
-            var newGameId = Math.random().toString(36).substr(2, 6).toUpperCase();
-            var gameData = { 
-                players: {}, 
-                currentTurn: null, 
-                started: false, 
-                createdAt: Date.now(), 
-                gameOver: false,
-                isRematch: true,
-                previousGameId: currentGameId
-            };
-            gameData.players[state.playerId] = {
-                name: state.playerName, visitorId: state.visitorId, word: '', wordSet: false,
-                guesses: [], letterStates: {}, confirmedLetters: [], won: false, statsRecorded: false
-            };
-            
-            // Create new game and update old game with rematch ID
-            database.ref('games/' + newGameId).set(gameData).then(function() {
-                // Store rematch game ID in old game so opponent can find it
-                database.ref('games/' + currentGameId + '/rematchGameId').set(newGameId);
-                
-                database.ref('games/' + currentGameId).off('value');
+            var name = state.playerName.trim() || (myPlayer && myPlayer.name) || 'Player';
+
+            // The server either makes the rematch game or, if the other player
+            // got there first, puts us into theirs. Either way we get its code.
+            rematchPending = true;
+            Backend.rematch(currentGameId, name).then(function(newGameId) {
+                if (state.gameId !== currentGameId) return; // left the game while waiting
+                var joinedTheirs = !!state.gameState.rematchGameId;
+                Backend.unwatch();
                 clearActiveGame();
                 state.gameState = null;
                 state.myWord = '';
@@ -1264,18 +1161,16 @@
                 state.lastOpponentGuessCount = 0;
                 state.lastGameResult = null;
                 state.gameId = newGameId;
-                state.message = opponentName ? 'Rematch created! Waiting for ' + opponentName + '...' : '';
+                state.message = (!joinedTheirs && opponentName) ? 'Rematch created! Waiting for ' + opponentName + '...' : '';
                 saveActiveGame(newGameId, state.playerId);
                 listenToGame(newGameId);
                 window.history.pushState({}, '', '?game=' + newGameId);
                 render();
-            });
+            }).catch(showBackendError).then(function() { rematchPending = false; });
         }
 
         function cancelGame() {
-            if (state.gameState) {
-                database.ref('games/' + state.gameId).off('value');
-            }
+            Backend.unwatch();
             clearActiveGame();
             state.gameState = null;
             state.myWord = '';
@@ -1562,9 +1457,30 @@
                 }
                 haptic('light');
             }
-            database.ref('games/' + state.gameId + '/players/' + state.playerId).update({
-                letterStates: currentStates, confirmedLetters: currentConfirmed
-            }).catch(function(error) { state.message = 'Error: ' + error.message; render(); });
+            // Show the change straight away, then save it
+            var me = state.gameState.players[state.playerId];
+            me.letterStates = currentStates;
+            me.confirmedLetters = currentConfirmed;
+            state.confirmedLetters = currentConfirmed;
+            render();
+            saveLetterNotes(state.gameId);
+        }
+
+        // One save at a time, always sending the latest notes, so quick taps
+        // cannot arrive at the server out of order.
+        var notesSaving = false, notesQueued = false;
+        function saveLetterNotes(gameId) {
+            if (notesSaving) { notesQueued = true; return; }
+            var me = state.gameState && state.gameId === gameId && state.gameState.players[state.playerId];
+            if (!me) return;
+            notesSaving = true;
+            notesQueued = false;
+            Backend.saveNotes(gameId, me.letterStates || {}, me.confirmedLetters || []).catch(function(error) {
+                state.message = 'Error: ' + error.message; render();
+            }).then(function() {
+                notesSaving = false;
+                if (notesQueued) saveLetterNotes(gameId);
+            });
         }
 
         function render() {
