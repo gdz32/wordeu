@@ -1,13 +1,16 @@
 const { chromium } = require('playwright');
-const BASE = 'http://127.0.0.1:54330/';
+const BASE = process.env.BASE || 'http://127.0.0.1:54330/';
+// LIVE=<supabase host> lets the pages reach a real project (through HTTPS_PROXY if set)
+const LIVE = process.env.LIVE || '';
 let pass = 0, fail = 0; const ok = (c, n, x) => { c ? pass++ : fail++; console.log((c ? 'PASS ' : 'FAIL ') + n + (c ? '' : '  -> ' + JSON.stringify(x))); };
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 (async () => {
-  const browser = await chromium.launch();
+  const proxy = LIVE && process.env.HTTPS_PROXY ? { server: process.env.HTTPS_PROXY, bypass: '127.0.0.1,localhost' } : undefined;
+  const browser = await chromium.launch({ proxy });
   const mkPage = async (tag) => {
-    const ctx = await browser.newContext({ viewport: { width: 390, height: 844 } }); const page = await ctx.newPage(); page.errors = []; page.ext = [];
+    const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, ignoreHTTPSErrors: !!proxy }); const page = await ctx.newPage(); page.errors = []; page.ext = [];
     page.on('pageerror', e => page.errors.push(e.message));
-    await ctx.route(u => !u.href.startsWith(BASE), route => { const u = route.request().url(); page.ext.push(u);
+    await ctx.route(u => !u.href.startsWith(BASE) && !(LIVE && u.host === LIVE), route => { const u = route.request().url(); page.ext.push(u);
       if (u.includes('dictionaryapi')) return route.fulfill({ status: 200, body: '[]' });
       if (u.includes('tailwindcss')) return route.fulfill({ status: 200, contentType: 'text/javascript', body: '' });
       return route.abort(); });
@@ -40,6 +43,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   ok(sa.gs.currentTurn === sa.me, 'A to move first');
   ok(!(await B.$('#currentGuess:not([disabled])')) || (await text(B)).match(/wait|turn/i), 'B is shown as waiting');
 
+  if (LIVE) ok(await until(A, () => Backend.isLive()) && await until(B, () => Backend.isLive()), 'live updates connected in both browsers');
   await A.waitForSelector('#currentGuess'); await guess(A, 'ocean');
   ok(await until(A, () => state.gameState.players[state.playerId].guesses.length === 1), 'A guess recorded');
   sa = await st(A); ok(sa.gs.players[sa.me].guesses[0].matches === 4, 'A sees 4 matches');

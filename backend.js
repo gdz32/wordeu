@@ -11,7 +11,7 @@ var Backend = (function() {
     var watcher = null;
 
     var POLL_MS = 3000;        // while live updates are not connected
-    var SAFETY_POLL_MS = 30000; // while they are, in case one is missed
+    var SAFETY_POLL_MS = 15000; // while they are, in case one is missed
 
     function configured() {
         return !!(cfg.supabaseUrl && cfg.supabaseAnonKey && window.supabase);
@@ -90,7 +90,13 @@ var Backend = (function() {
                     refresh)
                 .subscribe(function(status) {
                     w.live = status === 'SUBSCRIBED';
-                    if (w.live) refresh(); // catch up on anything missed while connecting
+                    if (!w.live) return;
+                    // The server says "subscribed" a few seconds before it really
+                    // starts sending changes, so look again shortly afterwards.
+                    refresh();
+                    [2500, 6000].forEach(function(ms) {
+                        setTimeout(function() { if (watcher === w) refresh(); }, ms);
+                    });
                 });
         }).catch(function() {});
         w.timer = setInterval(function() {
@@ -117,6 +123,7 @@ var Backend = (function() {
         watch: watch,
         unwatch: unwatch,
         refresh: refresh,
+        isLive: function() { return !!(watcher && watcher.live); }, // live updates connected?
         createGame: function(name, lang) { return rpc('create_game', { p_name: name, p_lang: lang }); },
         joinGame: function(gameId, name) { return rpc('join_game', { p_game_id: gameId, p_name: name }); },
         fetchGame: function(gameId) { return rpc('game_state', { p_game_id: gameId }); },

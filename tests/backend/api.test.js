@@ -1,5 +1,6 @@
 const { createClient } = require('@supabase/supabase-js'); const fs = require('fs');
-const URL_ = 'http://127.0.0.1:54330', KEY = fs.readFileSync(__dirname + '/anon.key', 'utf8');
+const URL_ = process.env.SUPABASE_URL || 'http://127.0.0.1:54330';
+const KEY = process.env.SUPABASE_KEY || fs.readFileSync(__dirname + '/anon.key', 'utf8');
 let pass = 0, fail = 0;
 const ok = (c, name, extra) => { c ? pass++ : fail++; console.log((c ? 'PASS ' : 'FAIL ') + name + (c ? '' : '  -> ' + JSON.stringify(extra))); };
 const mk = async (signIn = true) => { const c = createClient(URL_, KEY, { auth: { persistSession: false, autoRefreshToken: false } });
