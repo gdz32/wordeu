@@ -80,6 +80,10 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   // solo still works, and nothing was fetched from Firebase
   const D = await mkPage('D'); await D.goto(BASE); await D.waitForSelector('#playerName'); await D.click('button[onclick*="startSinglePlayer"]');
   ok(await until(D, () => state.singlePlayer && state.singlePlayer.secretWord.length === 5), 'solo game starts');
+  const solo = await D.evaluate(() => ({ word: state.singlePlayer.secretWord, daily: state.singlePlayer.isDailyWord, cached: loadCachedDaily('en'),
+    local: getDailyWord((getWords() || []).filter(function(w) { return w.length === 5 && hasUniqueLetters(w); })) }));
+  ok(solo.daily && solo.cached === solo.word, 'first solo game uses the daily word from the server', solo);
+  ok(solo.local === solo.word, 'offline fallback would pick the same word', solo);
   await D.goto(BASE + '?lang=xx'); ok(await until(D, () => langData && currentLang), 'page loads with bundled data');
   const ext = [...A.ext, ...B.ext, ...C.ext, ...D.ext]; ok(!ext.some(u => /firebase|gstatic|cdnjs/.test(u)), 'no Firebase or cdnjs requests', ext.filter(u => /firebase|cdnjs/.test(u)));
   for (const [n, p] of [['A', A], ['B', B], ['C', C], ['D', D]]) ok(p.errors.length === 0, 'no page errors in ' + n, p.errors);

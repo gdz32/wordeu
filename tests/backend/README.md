@@ -23,6 +23,7 @@ pg_ctl -D /tmp/pg5l -o '-p 54329' start
 psql -h 127.0.0.1 -p 54329 -d postgres -c 'create database t'
 psql -h 127.0.0.1 -p 54329 -d t -f shim.sql
 psql -h 127.0.0.1 -p 54329 -d t -f ../../supabase/migrations/0001_games.sql
+psql -h 127.0.0.1 -p 54329 -d t -f ../../supabase/migrations/0002_daily_word.sql
 
 # 2. API and app (the scripts expect a database user called "postgres")
 postgrest pgrst.conf &

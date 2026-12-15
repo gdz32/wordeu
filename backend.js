@@ -135,6 +135,15 @@ var Backend = (function() {
             return rpc('set_letter_notes', { p_game_id: gameId, p_letter_states: letterStates, p_confirmed: confirmed });
         },
         rematch: function(gameId, name) { return rpc('rematch', { p_game_id: gameId, p_name: name }); },
+        // Today's word for solo play. Needs no sign-in.
+        dailyWord: function(lang) {
+            return Promise.resolve().then(function() {
+                return getClient().rpc('daily_word', { p_lang: lang });
+            }).then(function(res) {
+                if (res.error) throw new Error(res.error.message);
+                return res.data;
+            });
+        },
         logEvent: function(name, data) {
             if (!configured()) return;
             rpc('log_event', { p_name: name, p_data: data || null }).catch(function() {});

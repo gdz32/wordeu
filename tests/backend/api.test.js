@@ -87,6 +87,14 @@ const call = async (c, fn, args) => { const r = await c.rpc(fn, args); return r.
   ok(!(await call(A, 'set_word', { p_game_id: d, p_word: 'küche' })).err, 'word with umlaut accepted'); await call(B, 'set_word', { p_game_id: d, p_word: 'BLUME' });
   r = (await call(A, 'make_guess', { p_game_id: d, p_word: 'MÜLBE' })); ok(r.data && r.data.matches === 4, 'guess with umlaut scored (MÜLBE vs BLUME = 4)', r);
   r = (await call(B, 'make_guess', { p_game_id: d, p_word: 'KÜCHE' })); ok(r.data && r.data.won, 'umlaut word can be won', r);
+  // --- daily word
+  r = await call(anon, 'daily_word', { p_lang: 'en' }); const today = new Date().toISOString().slice(0, 10);
+  ok(r.data && r.data.date === today && /^[A-Z]{5}$/.test(r.data.word), 'daily word needs no sign-in', r);
+  ok((await call(A, 'daily_word', { p_lang: 'en' })).data.word === r.data.word, 'same daily word for everyone');
+  ok(/^.{5}$/.test(((await call(anon, 'daily_word', { p_lang: 'de' })).data || {}).word || ''), 'German daily word');
+  ok((await call(anon, 'daily_word', { p_lang: 'zz' })).data === null, 'unknown language gives no word');
+  for (const t of ['words', 'daily_words']) ok((await A.from(t).select('*')).error, 'player cannot select ' + t + ' directly');
+  ok((await call(A, 'daily_hash', { p_day: today })).err, 'internal function not callable: daily_hash');
   // --- analytics
   ok(!(await call(A, 'log_event', { p_name: 'page_view', p_data: null })).err, 'log_event works');
   console.log(`\n${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);

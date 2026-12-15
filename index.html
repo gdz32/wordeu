@@ -315,6 +315,7 @@
                 langFailed = false;
                 // Cache word list for offline support
                 if (data.words) saveWordList(lang, data.words);
+                if (!isDailyDone()) fetchDailyWord(lang); // have today's word ready
                 render();
             }).catch(function() {
                 // Unknown language (e.g. a mistyped ?lang=) falls back to English
@@ -1194,7 +1195,39 @@
             render();
         }
 
-        // Get today's daily word (same for all players)
+        // ----- Daily word -----
+        // The server picks and remembers the day's word (see
+        // supabase/migrations/0002_daily_word.sql). It is fetched as soon as the
+        // page has loaded and kept for the day, so starting a game does not wait.
+        function loadCachedDaily(lang) {
+            try {
+                var d = JSON.parse(localStorage.getItem('wordoDaily_' + lang));
+                if (d && d.date === todayKey() && /^.{5}$/.test(d.word || '')) return d.word;
+            } catch (e) {}
+            return null;
+        }
+
+        var dailyRequests = {};
+        // Resolves with today's word, or null if the server could not be asked
+        function fetchDailyWord(lang) {
+            var cached = loadCachedDaily(lang);
+            if (cached) return Promise.resolve(cached);
+            var key = lang + ':' + todayKey();
+            if (!dailyRequests[key]) {
+                dailyRequests[key] = Backend.dailyWord(lang).then(function(d) {
+                    if (!d || d.date !== todayKey() || !/^.{5}$/.test(d.word || '')) return null;
+                    try { localStorage.setItem('wordoDaily_' + lang, JSON.stringify({ date: d.date, word: d.word })); } catch (e) {}
+                    return d.word;
+                }).catch(function() {
+                    delete dailyRequests[key]; // offline or not set up: try again next time
+                    return null;
+                });
+            }
+            return dailyRequests[key];
+        }
+
+        // What the server would pick, worked out here. Used when the server
+        // cannot be reached, so solo play still works offline.
         function getDailyWord(validWords) {
             // Get today's date string (YYYY-MM-DD in UTC)
             var now = new Date();
@@ -1242,14 +1275,25 @@
             var today = todayKey();
             var isDailyWordGame = !isDailyDone();
 
-            var selectedWord;
-            if (isDailyWordGame) {
-                selectedWord = getDailyWord(validWords);
-            } else {
+            if (!isDailyWordGame) {
                 // Subsequent games - use random word
-                selectedWord = validWords[Math.floor(Math.random() * validWords.length)];
+                beginSoloGame(validWords[Math.floor(Math.random() * validWords.length)], false, today);
+                return;
             }
+            if (soloStarting) return;
+            soloStarting = true;
+            var lang = currentLang;
+            // Ask the server, but never keep the player waiting long
+            var giveUp = new Promise(function(resolve) { setTimeout(function() { resolve(null); }, 2500); });
+            Promise.race([fetchDailyWord(lang), giveUp]).then(function(word) {
+                soloStarting = false;
+                if (currentLang !== lang || state.singlePlayer || state.gameState) return; // moved on meanwhile
+                beginSoloGame(word || getDailyWord(validWords), true, today);
+            });
+        }
 
+        var soloStarting = false;
+        function beginSoloGame(selectedWord, isDailyWordGame, today) {
             state.singlePlayer = {
                 secretWord: selectedWord,
                 guesses: [],
